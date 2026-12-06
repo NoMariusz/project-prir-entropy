@@ -81,11 +81,16 @@ inline Params parse_args(int argc, char** argv, const std::vector<std::string>& 
     return p;
 }
 
+// Cały plik jednym odczytem (rozmiar z tellg). Czytanie przez istreambuf_iterator
+// szło bajt po bajcie i było kilka razy wolniejsze, co zaburzało czas całości.
 inline std::vector<uint8_t> read_file(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) fail(2, "Nie można otworzyć pliku: " + path);
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (f.bad()) fail(2, "Błąd odczytu pliku: " + path);
+    std::streamoff size = f.tellg();
+    if (size < 0) fail(2, "Błąd odczytu pliku: " + path);
+    f.seekg(0);
+    std::vector<uint8_t> data((size_t)size);
+    if (size > 0 && !f.read((char*)data.data(), size)) fail(2, "Błąd odczytu pliku: " + path);
     return data;
 }
 
