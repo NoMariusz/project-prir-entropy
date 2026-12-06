@@ -4,21 +4,9 @@ Sprawozdanie PRIR - Projekt 16 (C05)
 
 Mariusz Gosławski, Krzysztof Śliwiński, Informatyka, studia stacjonarne, specjalność Cyberbezpieczeństwo
 
-# Informacje o dokumencie
-
-**TODO**: usunąć przed oddaniem
-
-| Przedmiot      | Programowanie równoległe i rozproszone                |
-| -------------- | ----------------------------------------------------- |
-| Temat          | nr 16 – Entropia i segmentacja plików binarnych (C05) |
-| Rok akademicki | 2026/2027                                             |
-| Repozytorium   | <https://github.com/NoMariusz/project-prir-entropy>   |
-
-Oznaczenia: **Co tu wpisać:** – wskazówka do usunięcia; **Przykładowa treść:** – tekst do poprawienia; **\[DO UZUPEŁNIENIA\]** – brakujące dane.
+Repozytorium: <https://github.com/NoMariusz/project-prir-entropy>
 
 # Podział pracy
-
-**TODO**: usunąć przed oddaniem
 
 | Zadanie                                         | Osoba                   |
 | ----------------------------------------------- | ----------------------- |
@@ -27,7 +15,8 @@ Oznaczenia: **Co tu wpisać:** – wskazówka do usunięcia; **Przykładowa tre�
 | Wersja referencyjna (sekwencyjna)               | MG                      |
 | Wersja OpenMP                                   | MG                      |
 | Wersja MPI                                      | KŚ                      |
-| Wersja CUDA lub OpenCL                          | KŚ                      |
+| Wersja CUDA                                     | KŚ                      |
+| Testy poprawności i pomiary                     | KŚ                      |
 | Wykresy                                         | KŚ                      |
 | Sprawozdanie: rozdziały 1–3                     | MG                      |
 | Sprawozdanie: rozdział 4                        | każdy dla swoich wersji |
@@ -35,8 +24,6 @@ Oznaczenia: **Co tu wpisać:** – wskazówka do usunięcia; **Przykładowa tre�
 | Prezentacja                                     | MG/KŚ                   |
 
 SPIS TREŚCI
-
-[Informacje o dokumencie 1](#informacje-o-dokumencie)
 
 [Podział pracy 1](#podział-pracy)
 
