@@ -1,0 +1,6 @@
+wersja,konfiguracja,obliczenia_s,calosc_s,GiB/s_obliczenia,GiB/s_calosc,przyspieszenie_obliczen_wzgl_seq,przyspieszenie_calosci_wzgl_seq
+sekwencyjna,1 wątek,1.4215,2.3054,0.70,0.43,1.00,1.00
+OpenMP,wątki: 6,0.3057,1.1869,3.27,0.84,4.65,1.94
+MPI (każdy czyta sam),"procesy: 6, węzły: 1",0.3313,0.7381,3.02,1.35,4.29,3.12
+MPI (proces 0 rozsyła),"procesy: 4, węzły: 1",0.3617,1.6521,2.76,0.61,3.93,1.40
+CUDA,blok 512,0.0381,1.1589,26.22,0.86,37.28,1.99
