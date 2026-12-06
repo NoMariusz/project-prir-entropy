@@ -23,3 +23,6 @@ entropy_gpu
 .idea/
 *.swp
 .DS_Store
+
+# Python
+__pycache__/
