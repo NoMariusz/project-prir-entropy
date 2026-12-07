@@ -1,0 +1,5 @@
+wersja,uruchomienia,bledy,max_roznica_H
+omp,320,0,0.000e+00
+mpi,480,0,0.000e+00
+gpu,240,0,1.000e-12
+seq,40,0,0.000e+00

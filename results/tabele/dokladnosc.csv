@@ -1,0 +1,6 @@
+okno,krok,wykryte_zmiany,granice_pominiete,falszywe_zmiany,max_odleglosc_B,srednia_odleglosc_B,odleglosc_dla_kazdej_granicy_B
+1024,1024,4,0,0,424,240,240 424 56
+1024,256,7,0,0,168,80,16 168 56
+256,64,5,1,0,40,28,16 40 -
+4096,1024,8,0,0,424,240,240 424 56
+4096,4096,4,0,0,1808,763,1808 424 56

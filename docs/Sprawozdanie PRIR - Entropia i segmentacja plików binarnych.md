@@ -4,21 +4,9 @@ Sprawozdanie PRIR - Projekt 16 (C05)
 
 Mariusz Gosławski, Krzysztof Śliwiński, Informatyka, studia stacjonarne, specjalność Cyberbezpieczeństwo
 
-# Informacje o dokumencie
-
-**TODO**: usunąć przed oddaniem
-
-| Przedmiot      | Programowanie równoległe i rozproszone                |
-| -------------- | ----------------------------------------------------- |
-| Temat          | nr 16 – Entropia i segmentacja plików binarnych (C05) |
-| Rok akademicki | 2026/2027                                             |
-| Repozytorium   | <https://github.com/NoMariusz/project-prir-entropy>   |
-
-Oznaczenia: **Co tu wpisać:** – wskazówka do usunięcia; **Przykładowa treść:** – tekst do poprawienia; **\[DO UZUPEŁNIENIA\]** – brakujące dane.
+Repozytorium: <https://github.com/NoMariusz/project-prir-entropy>
 
 # Podział pracy
-
-**TODO**: usunąć przed oddaniem
 
 | Zadanie                                         | Osoba                   |
 | ----------------------------------------------- | ----------------------- |
@@ -27,7 +15,8 @@ Oznaczenia: **Co tu wpisać:** – wskazówka do usunięcia; **Przykładowa tre�
 | Wersja referencyjna (sekwencyjna)               | MG                      |
 | Wersja OpenMP                                   | MG                      |
 | Wersja MPI                                      | KŚ                      |
-| Wersja CUDA lub OpenCL                          | KŚ                      |
+| Wersja CUDA                                     | KŚ                      |
+| Testy poprawności i pomiary                     | KŚ                      |
 | Wykresy                                         | KŚ                      |
 | Sprawozdanie: rozdziały 1–3                     | MG                      |
 | Sprawozdanie: rozdział 4                        | każdy dla swoich wersji |
@@ -35,8 +24,6 @@ Oznaczenia: **Co tu wpisać:** – wskazówka do usunięcia; **Przykładowa tre�
 | Prezentacja                                     | MG/KŚ                   |
 
 SPIS TREŚCI
-
-[Informacje o dokumencie 1](#informacje-o-dokumencie)
 
 [Podział pracy 1](#podział-pracy)
 
@@ -74,11 +61,11 @@ SPIS TREŚCI
 
 [4.2 Wersja OpenMP 16](#42-wersja-openmp)
 
-[4.3 Wersja MPI - TODO 16](#43-wersja-mpi---todo)
+[4.3 Wersja MPI 16](#43-wersja-mpi)
 
-[4.4 Wersja CUDA lub OpenCL - TODO 16](#44-wersja-cuda-lub-opencl---todo)
+[4.4 Wersja CUDA 16](#44-wersja-cuda)
 
-[5\. Testy poprawności - TODO 17](#5-testy-poprawności---todo)
+[5\. Testy poprawności 17](#5-testy-poprawności)
 
 [5.1 Pliki testowe 17](#51-pliki-testowe)
 
@@ -86,7 +73,7 @@ SPIS TREŚCI
 
 [5.3 Wyniki testów i różnice między wersjami 17](#53-wyniki-testów-i-różnice-między-wersjami)
 
-[6\. Metodyka pomiarów - TODO 18](#6-metodyka-pomiarów---todo)
+[6\. Metodyka pomiarów 18](#6-metodyka-pomiarów)
 
 [6.1 Sprzęt i oprogramowanie 18](#61-sprzęt-i-oprogramowanie)
 
@@ -96,7 +83,7 @@ SPIS TREŚCI
 
 [6.4 Miary 19](#64-miary)
 
-[7\. Wyniki - TODO 19](#7-wyniki---todo)
+[7\. Wyniki 19](#7-wyniki)
 
 [7.1 Przykładowy wynik programu 19](#71-przykładowy-wynik-programu)
 
@@ -108,7 +95,7 @@ SPIS TREŚCI
 
 [7.5 Zestawienie wersji 19](#75-zestawienie-wersji)
 
-[8\. Wnioski I podsumowanie - TODO 20](#8-wnioski-i-podsumowanie---todo)
+[8\. Wnioski i podsumowanie 20](#8-wnioski-i-podsumowanie)
 
 # 1. Wstęp
 
@@ -413,28 +400,85 @@ Natomiast przy przyrostowej aktualizacji histogramu, histogram okna k powstaje z
 
 W "_compute_range_" pierwsze okno zakresu jest liczone od zera, a kolejne przyrostowo (opis w 4.1). Każdy wątek ma własny histogram jako zmienną lokalną funkcji.
 
-## 4.3 Wersja MPI - TODO
+## 4.3 Wersja MPI
 
-Język i biblioteka MPI: \[DO UZUPEŁNIENIA\].
+Język: C++17, kompilator g++ 11.4 przez mpicxx, biblioteka Open MPI 4.1.2, flagi "-std=c++17 -O2 -Wall -Wextra".
 
-**Co tu wpisać:**
+Wersja MPI (mpi/main.cpp) korzysta z tych samych funkcji z common/entropy_common.hpp co wersje referencyjna i OpenMP: parse_args, full_count, has_partial, compute_range, entropy_of, detect_changes, write_results i write_times. Nowe są tylko podział pracy między procesy, dostarczenie danych i zebranie wyników.
 
-- Podział pliku: każdy proces dostaje zakres okien i zakładkę (okno − krok bajtów) potrzebną do ostatnich okien.
-- Każde okno liczy tylko proces, w którego zakresie leży początek okna; pozycja globalna = przesunięcie fragmentu + pozycja lokalna.
-- Rozesłanie danych i zebranie wyników (np. MPI_Scatterv, MPI_Gatherv); ich koszt mierzony osobno.
+Najważniejsze decyzje:
 
-## 4.4 Wersja CUDA lub OpenCL - TODO
+| **Decyzja** | **Powód** |
+| ----------- | --------- |
+| Proces r liczy ciągły zakres pełnych okien \[F·r/P, F·(r+1)/P) | Zakresy różnią się najwyżej o jedno okno, więc praca jest równa. Ciągły zakres pozwala użyć bez zmian funkcji "_compute_range_", także w trybie przyrostowym. |
+| Proces dostaje bajty \[first·S, (end − 1)·S + W) | To jego okna razem z zakładką W − S bajtów wspólną z następnym procesem. Każde okno liczy dokładnie jeden proces, więc na granicach fragmentów nie ma podwójnych wyników. |
+| Okno niepełne liczy ostatni proces | Jego fragment i tak kończy się blisko końca pliku; wystarczy go przedłużyć do bajtu N. |
+| Dwa sposoby dostarczenia danych: "_--dist read_" i "_--dist send_" | Wytyczne każą wybrać i zmierzyć. "read": każdy proces czyta swój fragment przez MPI_File_read_at, więc nikt nie czyta całego pliku. "send": proces 0 czyta cały plik i wysyła fragmenty. |
+| W trybie "send" MPI_Send zamiast MPI_Scatterv | Fragmenty sąsiednich procesów nakładają się o zakładkę, a standard MPI nie pozwala, by MPI_Scatterv czytał ten sam bajt bufora dwa razy. Wysyłanie punkt-punkt nie ma tego ograniczenia. |
+| Zebranie wyników przez MPI_Gatherv | Proces r wysyła swoje entropie, a przesunięcie w tablicy wyników to numer jego pierwszego okna, więc każda wartość trafia pod globalny numer okna. |
+| Pomiar czasu MPI_Wtime między barierami (MPI_Barrier) | Czas etapu na procesie 0 obejmuje wtedy najwolniejszy proces. Bariera kosztuje mikrosekundy, więc nie zmienia wyników. |
+| Dane przesyłane porcjami po 1 GiB | Liczba elementów w funkcjach MPI jest typu int, więc jedna operacja przesyła mniej niż 2 GiB. |
 
-Technologia i język: \[DO UZUPEŁNIENIA\].
+Działanie programu:
+`flowchart TD
+    A["MPI_Init, parse_args<br/>(każdy proces)"] --> B{"--dist"}
+    B -->|read| C1["MPI_File_open, MPI_File_get_size<br/>każdy proces czyta swój fragment<br/>MPI_File_read_at"]
+    B -->|send| C2["proces 0 czyta cały plik<br/>MPI_Bcast(N)<br/>MPI_Send fragmentów do procesów 1…P−1"]
+    C1 --> D["compute_range na lokalnym fragmencie<br/>ostatni proces: także okno niepełne"]
+    C2 --> D
+    D --> E["MPI_Gatherv → proces 0<br/>entropies[k] pod globalnym numerem okna"]
+    E --> F["proces 0: detect_changes, write_results, write_times"]
+    F --> G["MPI_Finalize"]`
 
-**Co tu wpisać:**
+Przykład podziału dla F = 10 okien, P = 3 procesów, W = 4096 i S = 1024 (zakładka 3072 B):
 
-- Przypisanie okien do bloków wątków; histogram w pamięci współdzielonej, zliczany operacjami atomowymi.
-- Wpływ zawartości pliku: dla samych zer wszystkie wątki zwiększają ten sam licznik (najgorszy przypadek).
-- Dane przesyłane na urządzenie raz, z powrotem tylko tablica entropii; transfery mierzone osobno.
-- Wybrany rozmiar bloku.
+| **Proces** | **Okna** | **Bajty fragmentu** |
+| ---------- | -------- | ------------------- |
+| 0 | 0, 1, 2 | 0 – 6143 |
+| 1 | 3, 4, 5 | 3072 – 9215 |
+| 2 | 6, 7, 8, 9 (+ okno niepełne) | 6144 – koniec pliku |
 
-# 5. Testy poprawności - TODO
+W lokalnym buforze okno k zaczyna się w bajcie (k − first)·S, więc funkcja "_compute_range_" dostaje lokalne numery okien od 0, a wynik trafia do lokalnej tablicy. Globalną pozycję okna (k·S) odtwarza proces 0 przy zapisie, bo MPI_Gatherv układa wyniki pod globalnymi numerami okien.
+
+Gdy procesów jest więcej niż okien, część procesów dostaje pusty zakres i wysyła zero wyników. Program działa wtedy poprawnie, co sprawdzają testy (rozdział 5).
+
+W pliku czasy.csv dochodzą dwa etapy: "rozeslanie" (w trybie read prawie 0, bo dane czyta każdy proces sam w etapie "odczyt") i "zebranie" (MPI_Gatherv). Wszystkie pomiary MPI w tym sprawozdaniu wykonano na jednym komputerze, więc są to pomiary lokalne, a nie pomiar skalowalności klastra.
+
+## 4.4 Wersja CUDA
+
+Technologia i język: CUDA 12.6, C++17, kompilator nvcc z g++ 11.4 jako kompilatorem hosta, flagi "-std=c++17 -O2 -arch=sm_61" (GTX 1080). Bez "--use_fast_math", żeby log2 i dzielenie były liczone w pełnej precyzji double.
+
+Wersja CUDA (gpu/main.cu) korzysta z funkcji hosta z common/entropy_common.hpp: parse_args, full_count, has_partial, detect_changes, write_results i write_times. Histogramy i entropię liczą dwa kernele.
+
+Najważniejsze decyzje:
+
+| **Decyzja** | **Powód** |
+| ----------- | --------- |
+| Jeden blok wątków liczy jedno okno; przy dużej liczbie okien blok liczy kolejne co gridDim.x | Okno ma zwykle kilka tysięcy bajtów, czyli tyle pracy, ile dobrze rozkłada się na blok. Histogram jednego okna mieści się w pamięci współdzielonej bloku. |
+| Histogram 256 liczników unsigned int w pamięci współdzielonej, zliczany atomicAdd | Wiele wątków bloku dopisuje bajty do tego samego histogramu, więc potrzebne są operacje atomowe. W pamięci współdzielonej są dużo tańsze niż w globalnej. |
+| Entropia w double: każdy wątek liczy składniki swoich koszyków, potem redukcja drzewiasta w bloku | Zgodnie z propozycją z README. Kolejność dodawania różni się od wersji referencyjnej, więc wynik może różnić się na ostatnich bitach (rozdział 5.3). |
+| Plik czytany do pamięci przypiętej (cudaMallocHost) i kopiowany na GPU raz; z GPU wraca tylko tablica entropii | Kopiowanie z pamięci przypiętej jest szybsze, a ilość przesyłanych danych najmniejsza z możliwych. |
+| Tryb przyrostowy: tyle bloków, ile GPU uruchamia naraz (cudaOccupancyMaxActiveBlocksPerMultiprocessor × liczba multiprocesorów), każdy z ciągłym zakresem okien | Każdy zakres zaczyna się od histogramu liczonego od zera, więc zakresów nie powinno być więcej, niż trzeba do zajęcia całego GPU. |
+| Kontekst CUDA tworzony przed pomiarem czasu (cudaFree(0)) | To jednorazowy koszt startu programu, niezależny od pliku. |
+| Parametr "_--block_" (potęga 2, 32–1024, domyślnie 256) | Redukcja drzewiasta wymaga potęgi 2. Wpływ rozmiaru bloku mierzymy w rozdziale 7.3. |
+
+Działanie programu:
+`flowchart TD
+    A["parse_args + --block<br/>cudaFree(0): kontekst CUDA"] --> B["odczyt pliku do pamięci przypiętej"]
+    B --> C["cudaMemcpy na GPU (transfer_na_gpu)"]
+    C --> D{"--mode"}
+    D -->|full| E1["full_kernel: blok = okno<br/>atomicAdd w pamięci współdzielonej<br/>redukcja entropii w bloku"]
+    D -->|incremental| E2["incremental_kernel: blok = ciągły zakres okien<br/>atomicSub / atomicAdd dla S bajtów"]
+    E1 --> F["full_kernel dla okna niepełnego (1 blok)"]
+    E2 --> F
+    F --> G["cudaMemcpy tablicy entropii (transfer_z_gpu)<br/>cudaEventSynchronize"]
+    G --> H["detect_changes, write_results, write_times (CPU)"]`
+
+Wpływ zawartości pliku na operacje atomowe: w pliku losowym wątki bloku trafiają w różne liczniki, więc atomicAdd rzadko na siebie czekają. W pliku wzorzec16.bin kolejne wątki trafiają w 16 liczników, a w stale.bin wszystkie wątki zwiększają ten sam licznik, więc operacje atomowe wykonują się po kolei. Ten wpływ mierzymy w rozdziale 7.3.
+
+W pliku czasy.csv dochodzą etapy "transfer_na_gpu" i "transfer_z_gpu", mierzone zdarzeniami CUDA (cudaEvent). Etap "obliczenia" obejmuje tylko kernele. Przed odczytem czasów program czeka na zakończenie pracy GPU (cudaEventSynchronize).
+
+# 5. Testy poprawności
 
 Przed pomiarami czasu każda wersja musi dać ten sam wynik co wersja referencyjna.
 
@@ -448,108 +492,188 @@ Generator zapisuje użyte ziarno losowania, aby pliki dało się odtworzyć.
 | wzorzec16.bin   | bajty 0–15 powtarzane po kolei       | H = 4                                 |
 | losowy.bin      | losowe bajty                         | H blisko 8                            |
 | segmenty.bin    | sklejone: tekst, zera, losowe bajty  | zmiany w znanych miejscach            |
-| lorem_ipsum.txt | tekst lotem ipsum zakodowany w UTF-8 | taki sam dla wszystkich implementacji |
+| pusty.bin       | 0 bajtów                             | brak okien                            |
+| nierowny.bin    | 66 536 losowych bajtów               | ostatnie okno niepełne                |
+| lorem_ipsum.txt | tekst lorem ipsum zakodowany w UTF-8 | taki sam dla wszystkich implementacji |
 | only_text.pdf   | realny dokument pdf                  | taki sam dla wszystkich implementacji |
 
 ## 5.2 Sposób porównania
 
-- Entropia porównywana okno po oknie, z tolerancją \[np. 1e-9\].
+Porównanie wykonuje skrypt tools/check.py. Wzorcem jest wersja referencyjna w trybie full. Każdy plik z 5.1 sprawdzamy dla par (W, S): (4096, 4096), (4096, 1024), (1000, 300), (65536, 65536) – jedno pełne okno – i (100000, 100000) – plik krótszy od okna. Każdą wersję uruchamiamy w trybach full i incremental: OpenMP dla 1, 2, 3 i 8 wątków, MPI dla 1, 3 i 8 procesów w obu trybach "--dist" (8 procesów to więcej procesów niż okien), CUDA dla bloków 32, 256 i 1024.
+
+- Entropia porównywana okno po oknie, z tolerancją 1e-9; numery okien, początki, długości i znaczniki niepełnych okien muszą być identyczne.
 - Listy zmian muszą być takie same.
 - Tryb przyrostowy musi dać ten sam wynik co liczenie od zera.
-- Okna na granicach fragmentów MPI liczone dokładnie raz.
+- Okna na granicach fragmentów MPI liczone dokładnie raz (liczba okien i ich pozycje zgodne z referencją).
+- Wartości oczekiwane: H = 0 dla stale.bin, H = 4 dla wzorzec16.bin (gdy W jest wielokrotnością 16), H > 7,9 dla losowy.bin przy W ≥ 4096.
+- Kody wyjścia: 1 dla błędnych parametrów, 2 dla brakującego pliku.
 
 ## 5.3 Wyniki testów i różnice między wersjami
 
-Wymagania mówią, że różnice algorytmów i dokładności trzeba jawnie opisać.
+Wynik tools/check.py (surowe wyniki: results/testy/podsumowanie.csv). Każde uruchomienie to jeden plik, jedna para (W, S), jeden tryb i jedna konfiguracja wersji. Wszystkie wersje przeszły wszystkie testy, łącznie z wartościami oczekiwanymi i kodami wyjścia.
 
-| Wersja                          | Wynik testów             | Różnice względem referencji               |
-| ------------------------------- | ------------------------ | ----------------------------------------- |
-| Referencyjna – tryb przyrostowy | \[OK / największy błąd\] | \[np. brak\]                              |
-| OpenMP                          |                          |                                           |
-| OpenMP – tryb przyrostowy       |                          |                                           |
-| MPI                             |                          |                                           |
-| CUDA lub OpenCL                 |                          | \[np. funkcja log₂, kolejność sumowania\] |
+| Wersja | Uruchomienia | Wynik testów | Największe \|ΔH\| względem referencji | Różnice względem referencji |
+| ------ | ------------ | ------------ | ------------------------------------ | --------------------------- |
+| Referencyjna – tryb przyrostowy | 40 | OK | 0 | brak, wynik identyczny bit w bit |
+| OpenMP (1, 2, 3, 8 wątków), oba tryby | 320 | OK | 0 | brak, te same funkcje co referencja |
+| MPI (1, 3, 8 procesów, --dist read i send), oba tryby | 480 | OK | 0 | brak, te same funkcje co referencja |
+| CUDA (bloki 32, 256, 1024), oba tryby | 240 | OK | 1·10⁻¹² | inna kolejność sumowania (redukcja drzewiasta) i log2 z biblioteki CUDA |
 
-# 6. Metodyka pomiarów - TODO
+Różnica w wersji CUDA jest na ostatniej z 12 cyfr po przecinku zapisanych w entropia.csv, czyli dużo poniżej tolerancji 1e-9. Listy zmian (zmiany.csv) są identyczne we wszystkich wersjach. Testy z 8 procesami MPI obejmują przypadki, w których procesów jest więcej niż okien (W = 65 536 i W = 100 000 dla plików 64 KiB), więc część procesów nie dostaje żadnego okna.
+
+# 6. Metodyka pomiarów
 
 ## 6.1 Sprzęt i oprogramowanie
 
+Wszystkie pomiary wykonano na jednym komputerze (1 węzeł). Pełny opis środowiska (lscpu, free, nvidia-smi, wersje narzędzi) zapisuje tools/bench.py w results/system.txt.
+
 | Element                                  | Wartość                           |
 | ---------------------------------------- | --------------------------------- |
-| Procesor (model, rdzenie, wątki)         | \[DO UZUPEŁNIENIA\]               |
-| Pamięć RAM                               |                                   |
-| Karta graficzna                          |                                   |
-| System operacyjny                        |                                   |
-| Kompilatory i wersje                     | gcc 13 (wersje MG), \[pozostałe\] |
-| Biblioteka MPI, CUDA lub OpenCL – wersje |                                   |
-
-Przy MPI na kilku komputerach podać też liczbę węzłów.
+| Procesor (model, rdzenie, wątki)         | Intel Core i5-8400, 2,8 GHz, 6 rdzeni, 6 wątków |
+| Pamięć RAM                               | 16 GB, z czego 7,7 GiB dostępne dla WSL2 |
+| Karta graficzna                          | NVIDIA GeForce GTX 1080, 8 GB, Pascal (sm_61), sterownik 560.94 |
+| System operacyjny                        | Windows 11 Home, Ubuntu 22.04.5 LTS w WSL2 (jądro 6.18.58.1-microsoft-standard-WSL2) |
+| Kompilatory i wersje                     | g++ 11.4.0, nvcc 12.6.85 |
+| Biblioteka MPI, CUDA – wersje            | Open MPI 4.1.2, CUDA Toolkit 12.6 |
+| Skrypty                                  | Python 3.10.12, matplotlib 3.5.1 |
 
 ## 6.2 Sposób pomiaru
 
 - Osobno czas obliczeń (histogramy i entropia) i czas całości (z odczytem pliku, transferami, komunikacją i zapisem).
-- Jedno uruchomienie na rozgrzewkę, potem co najmniej 5 pomiarów; podajemy medianę i rozrzut (min–max).
-- Na GPU synchronizacja przed końcem pomiaru.
-- Surowe wyniki zapisujemy w plikach CSV w repozytorium.
+- Jedno uruchomienie na rozgrzewkę, potem 7 pomiarów; podajemy medianę i rozrzut (min–max). Pomiarów jest więcej niż wymagane minimum 5, bo w WSL2 pojedyncze uruchomienia potrafiły trwać kilka razy dłużej niż typowe.
+- Na GPU czasy etapów mierzą zdarzenia CUDA, a przed ich odczytem program czeka na koniec pracy GPU (cudaEventSynchronize).
+- W MPI etapy mierzy MPI_Wtime na procesie 0 między barierami, więc czas etapu obejmuje najwolniejszy proces.
+- Pliki wejściowe leżą na dysku Linuksa w WSL2 (nie w /mnt/c). Rozgrzewka wczytuje plik do pamięci podręcznej systemu, więc etap "odczyt" mierzy głównie kopiowanie z pamięci podręcznej, a nie odczyt z dysku.
+- Pomiary wykonuje tools/bench.py; surowe czasy etapów każdego uruchomienia są w results/pomiary.csv, a mediany i rozrzut w results/tabele/mediany.csv. Wykresy i tabele tworzy tools/plots.py.
 
 ## 6.3 Plan eksperymentów
 
-| Co zmieniamy                              | Wartości (propozycja)          |
-| ----------------------------------------- | ------------------------------ |
-| liczba wątków OpenMP lub procesów MPI     | 1, 2, 4, 8, …                  |
-| rozmiar pliku                             | np. 100 MB, 500 MB, 1 GB       |
-| rozmiar bloku GPU                         | np. 128, 256, 512              |
-| zawartość pliku (GPU)                     | same zera, 16 wartości, losowe |
-| krok przy oknie 4096 B (tryb przyrostowy) | 4096, 1024, 256                |
+| Eksperyment | Co zmieniamy | Wartości |
+| ----------- | ------------ | -------- |
+| skalowanie | liczba wątków OpenMP lub procesów MPI (oba tryby --dist) | 1, 2, 4, 6 (procesor ma 6 rdzeni) |
+| skalowanie | rozmiar pliku losowego | 100 MiB, 500 MiB, 1 GiB |
+| gpu | rozmiar bloku GPU | 32, 64, 128, 256, 512, 1024 |
+| gpu | zawartość pliku | same zera (stale), 16 wartości (wzorzec16), losowe bajty; każdy w rozmiarach jak wyżej |
+| przyrostowy | krok przy oknie 4096 B, tryb full i incremental, plik 100 MiB | 4096, 1024, 256, 64 |
+| dokładność | okno i krok dla segmenty.bin, próg 1,0 | (4096, 4096), (4096, 1024), (1024, 1024), (1024, 256), (256, 64) |
+
+Domyślnie W = S = 4096 B, próg 1,0, tryb full. Wersje równoległe w eksperymencie przyrostowym: OpenMP 6 wątków, MPI 6 procesów (--dist read), CUDA blok 256.
 
 ## 6.4 Miary
 
 Przyspieszenie i efektywność dla OpenMP i MPI, przy tym samym pliku i tej samej metodzie:
 
-S(p) = \\frac{T(1)}{T(p)}, \\qquad E(p) = \\frac{S(p)}{p})}{p}
+S(p) = \\frac{T(1)}{T(p)}, \\qquad E(p) = \\frac{S(p)}{p}
 
-- Przepustowość w GB/s.
+T(1) to czas tej samej wersji uruchomionej z 1 wątkiem lub 1 procesem.
+
+- Przepustowość w GiB/s: rozmiar pliku podzielony przez czas obliczeń albo czas całości.
 - Udział transferów i komunikacji w czasie całości.
-- Dokładność wskazania znanych granic w segmenty.bin (odległość w bajtach).
+- Błąd entropii: największa różnica względem wartości oczekiwanej z tabeli generatora.
+- Dokładność wskazania znanych granic w segmenty.bin: odległość w bajtach do najbliższej wykrytej zmiany, granice pominięte (żadnej zmiany bliżej niż W) i fałszywe zmiany (dalej niż W od każdej granicy).
 
-Uwagi z wymagań: liczby wątków GPU nie używamy we wzorze na efektywność; przyspieszenie GPU podajemy z nazwą wersji odniesienia; wynik MPI z jednego komputera oznaczamy jako lokalny.
+Uwagi z wymagań: liczby wątków GPU nie używamy we wzorze na efektywność; przyspieszenie GPU podajemy z nazwą wersji odniesienia (wersja referencyjna); wynik MPI z jednego komputera oznaczamy jako lokalny.
 
-# 7. Wyniki - TODO
+# 7. Wyniki
 
-Każdy podrozdział to wykres lub tabela i 2–3 zdania o tym, co z nich wynika. Sposób tworzenia wykresów wybiera KŚ. Wymagania proszą o dołączenie surowych wyników i skryptów lub plików, z których powstały wykresy.
+Wszystkie liczby to mediany z 7 pomiarów. Tabele z rozrzutem są w results/tabele, a wykresy w results/wykresy.
 
 ## 7.1 Przykładowy wynik programu
 
-**Co tu wpisać:** wykres entropii dla segmenty.bin z zaznaczonymi wykrytymi zmianami i prawdziwymi granicami. Do tego krótko: błąd entropii (największa różnica względem wartości oczekiwanej, np. 0 dla stale.bin i 4 dla wzorzec16.bin) oraz dokładność lokalizacji znanych granic (odległość w bajtach, liczba pominiętych i fałszywych zmian).
+![Entropia segmenty.bin](../results/wykresy/entropia_segmenty.png)
+
+Wykres pokazuje entropię kolejnych okien pliku segmenty.bin (tekst, zera, losowe bajty, tekst) z prawdziwymi granicami (linie przerywane) i wykrytymi zmianami. Dokładność lokalizacji granic 10 000, 25 000 i 45 000 (results/tabele/dokladnosc.csv):
+
+| W | S | Wykryte zmiany | Pominięte granice | Fałszywe zmiany | Odległość od granic 10 000 / 25 000 / 45 000 [B] |
+| - | - | -------------- | ----------------- | --------------- | ------------------------------------------------ |
+| 4096 | 4096 | 4 | 0 | 0 | 1808 / 424 / 56 |
+| 4096 | 1024 | 8 | 0 | 0 | 240 / 424 / 56 |
+| 1024 | 1024 | 4 | 0 | 0 | 240 / 424 / 56 |
+| 1024 | 256 | 7 | 0 | 0 | 16 / 168 / 56 |
+| 256 | 64 | 5 | 1 | 0 | 16 / 40 / pominięta |
+
+Przy ustawieniach domyślnych program znajduje wszystkie trzy granice, a największa odległość (1808 B) jest mniejsza od długości okna. Granica 10 000 daje dwie zmiany (8192 i 12 288), bo okno 8192–12 287 zawiera częściowo tekst (1808 B), a częściowo zera (2288 B) i jego entropia leży między nimi. Mniejszy krok poprawia dokładność do 16–168 B, ale przy nachodzących oknach jedna granica daje kilka zmian w sąsiednich pozycjach. Przy W = 256 i S = 64 granica losowe→tekst zostaje pominięta: entropia spada stopniowo przez 4 okna, a każdy pojedynczy skok jest mniejszy od progu 1,0 (zgodnie z uwagą z 3.3).
+
+Błąd entropii względem wartości oczekiwanych z tabeli generatora: stale.bin – 0 we wszystkich wersjach, wzorzec16.bin – 0 (H = 4 dokładnie do 12 cyfr), losowy.bin – entropia okien 4096 B od 7,947 do 7,962. Odchylenie od 8 nie jest błędem programu, tylko skutkiem skończonej próbki: 4096 losowych bajtów nie rozkłada się idealnie równo na 256 wartości.
 
 ## 7.2 OpenMP i MPI
 
-**Co tu wpisać:** czas, przyspieszenie i efektywność w funkcji liczby wątków lub procesów, dla kilku rozmiarów pliku; udział komunikacji MPI.
+![Czas OpenMP i MPI](../results/wykresy/skalowanie_czas.png)
 
-## 7.3 CUDA lub OpenCL
+![Przyspieszenie OpenMP i MPI](../results/wykresy/skalowanie_przyspieszenie.png)
 
-**Co tu wpisać:** czas i GB/s dla różnych rozmiarów pliku i bloku, podział czasu na transfery i obliczenia oraz wpływ zawartości pliku.
+![Efektywność OpenMP i MPI](../results/wykresy/skalowanie_efektywnosc.png)
+
+Wyniki dla pliku 1 GiB (pomiary MPI lokalne, 1 węzeł):
+
+| Wersja | p | Obliczenia [s] | S(p) obliczeń | E(p) obliczeń | Całość [s] | S(p) całości | Komunikacja / całość |
+| ------ | - | -------------- | ------------- | ------------- | ---------- | ------------ | -------------------- |
+| OpenMP | 1 | 1,437 | 1,00 | 1,00 | 2,281 | 1,00 | – |
+| OpenMP | 6 | 0,306 | 4,70 | 0,78 | 1,187 | 1,92 | – |
+| MPI, każdy czyta sam | 1 | 1,449 | 1,00 | 1,00 | 2,273 | 1,00 | 0,1% |
+| MPI, każdy czyta sam | 6 | 0,331 | 4,37 | 0,73 | 0,738 | 3,08 | 0,2% |
+| MPI, proces 0 rozsyła | 1 | 1,460 | 1,00 | 1,00 | 3,508 | 1,00 | 4,9% |
+| MPI, proces 0 rozsyła | 6 | 0,324 | 4,51 | 0,75 | 1,824 | 1,92 | 15,3% |
+
+Same obliczenia skalują się prawie liniowo do 4 wątków lub procesów (E(4) = 0,94–1,0 dla 1 GiB) i nieco gorzej przy 6 (E(6) ≈ 0,73–0,78), kiedy zajęte są wszystkie rdzenie procesora, a obok działa jeszcze system i WSL2. Dla 100 MiB obliczenia trwają kilkadziesiąt milisekund i rozrzut pomiarów jest porównywalny z zyskiem, więc przyspieszenie jest mniej regularne.
+
+Czas całości skaluje się dużo słabiej. W OpenMP odczyt pliku (0,74 s dla 1 GiB) jest sekwencyjny i przy 6 wątkach stanowi ponad 60% czasu całości. MPI z odczytem przez każdy proces osobno zrównolegla także odczyt (0,27 s przy 6 procesach), dlatego ma najlepszy czas całości (S = 3,08). MPI z rozsyłaniem przez proces 0 płaci za odczyt całego pliku przez jeden proces (1,05 s) i przesłanie fragmentów (0,27 s), więc komunikacja to 15% czasu całości i wersja jest wolniejsza od OpenMP. Zebranie wyników (MPI_Gatherv, 2 MiB entropii) trwa ok. 1–4 ms.
+
+## 7.3 CUDA
+
+![Przepustowość GPU](../results/wykresy/gpu_przepustowosc.png)
+
+![Etapy GPU](../results/wykresy/gpu_etapy.png)
+
+Plik losowy 1 GiB, blok 256: odczyt 0,646 s, transfer na GPU 0,091 s (10,9 GiB/s), obliczenia 0,032 s (30,8 GiB/s), transfer z GPU 0,0006 s, całość 1,177 s. Same obliczenia są 44 razy szybsze niż w wersji referencyjnej (1,42 s), ale całość tylko ok. 2 razy, bo dominuje odczyt pliku. Transfer na GPU trwa prawie 3 razy dłużej niż obliczenia, więc nawet z danymi już w pamięci liczenie na GPU opłaca się tylko wtedy, gdy plik trafia na kartę raz. Pozostała część czasu całości (ok. 0,4 s dla 1 GiB) to głównie alokacja i zwalnianie 1 GiB pamięci przypiętej i pamięci GPU oraz zapis CSV.
+
+Rozmiar bloku: najlepsze są bloki 64–128 wątków (36–37 GiB/s dla pliku losowego 1 GiB). Przy oknie 4096 B blok 1024 wątków ma tylko 4 bajty na wątek, więc koszt zerowania histogramu, barier i redukcji przeważa, a na multiprocesorze mieszczą się tylko 2 takie bloki. Dla 100 MiB przepustowość jest niższa (12–19 GiB/s), bo stały koszt uruchomienia kernela i niepełne wykorzystanie GPU mają większy udział.
+
+Wpływ zawartości pliku na operacje atomowe (1 GiB): stale.bin, gdzie wszystkie wątki zwiększają ten sam licznik, jest najwolniejszy (16–29 GiB/s, zależnie od bloku), ale tylko o 2–21% wolniejszy od pliku losowego (19–37 GiB/s). Najszybszy jest wzorzec16.bin (24–69 GiB/s). Prawdopodobnie przy 16 licznikach każdy leży w innym banku pamięci współdzielonej, a w pliku losowym wątki warpu trafiają w różne liczniki tego samego banku i czekają na siebie (konflikty banków). Konkurencja o jeden licznik okazała się na tym GPU mniej kosztowna, niż zakładał opis tematu.
 
 ## 7.4 Tryb przyrostowy
 
-**Co tu wpisać:** czas trybu przyrostowego i liczenia od zera dla kilku kroków przy oknie 4096 B.
+![Tryb przyrostowy](../results/wykresy/przyrostowy.png)
+
+Plik losowy 100 MiB, W = 4096 B, zysk = czas obliczeń full / czas obliczeń incremental (results/tabele/przyrostowy.csv):
+
+| Wersja | S = 4096 | S = 1024 | S = 256 | S = 64 |
+| ------ | -------- | -------- | ------- | ------ |
+| Referencyjna | 0,72 | 1,30 | 1,61 | 1,73 |
+| OpenMP, 6 wątków | 0,71 | 1,29 | 1,41 | 2,29 |
+| MPI, 6 procesów | 0,65 | 1,43 | 1,13 | 1,87 |
+| CUDA, blok 256 | 0,93 | 1,13 | 1,17 | 1,15 |
+
+Przy S = W tryb przyrostowy jest wolniejszy (zysk 0,65–0,93), bo dla każdego okna odejmuje S bajtów i dodaje S bajtów, czyli dotyka dwa razy więcej bajtów niż liczenie od zera. Przy S = 1024 i mniejszym tryb przyrostowy jest szybszy, ale zysk (1,3–2,3) jest dużo mniejszy niż stosunek W/(2S) (2 dla S = 1024, 32 dla S = 64). Przy małym kroku koszt histogramu spada, a koszt entropii zostaje: każde okno to nadal 256 koszyków i log2 dla każdego niezerowego. Na GPU zysk jest mały (ok. 1,15), bo tryb przyrostowy liczy okna zakresu po kolei i ma tylko 2S bajtów pracy na blok na okno, a redukcja entropii z barierami kosztuje tyle samo.
 
 ## 7.5 Zestawienie wersji
 
-Najlepszy wynik każdej wersji przy tym samym pliku i tym samym zakresie mierzonych operacji.
+Najlepszy czas całości każdej wersji dla pliku losowego 1 GiB, W = S = 4096 B, tryb full (results/tabele/zestawienie.csv). Wszystkie wersje mierzą ten sam zakres operacji: od odczytu pliku do zapisu CSV.
 
-| Wersja          | Konfiguracja       | Czas obliczeń | Czas całości | GB/s | Przyspieszenie względem \[wersja\] |
-| --------------- | ------------------ | ------------- | ------------ | ---- | ---------------------------------- |
-| Referencyjna    | 1 wątek            |               |              |      | 1,0                                |
-| OpenMP          | \[wątki\]          |               |              |      |                                    |
-| MPI             | \[procesy, węzły\] |               |              |      |                                    |
-| CUDA lub OpenCL | \[rozmiar bloku\]  |               |              |      |                                    |
+| Wersja          | Konfiguracja       | Czas obliczeń [s] | Czas całości [s] | GiB/s (obliczenia) | GiB/s (całość) | Przyspieszenie obliczeń / całości względem wersji referencyjnej |
+| --------------- | ------------------ | ----------------- | ---------------- | ------------------ | -------------- | ---------------------------------------------------------------- |
+| Referencyjna    | 1 wątek            | 1,422 | 2,305 | 0,70 | 0,43 | 1,0 / 1,0 |
+| OpenMP          | 6 wątków           | 0,306 | 1,187 | 3,27 | 0,84 | 4,6 / 1,9 |
+| MPI (każdy czyta sam) | 6 procesów, 1 węzeł (lokalnie) | 0,331 | 0,738 | 3,02 | 1,35 | 4,3 / 3,1 |
+| MPI (proces 0 rozsyła) | 4 procesy, 1 węzeł (lokalnie) | 0,362 | 1,652 | 2,76 | 0,61 | 3,9 / 1,4 |
+| CUDA            | blok 512           | 0,038 | 1,159 | 26,2 | 0,86 | 37,3 / 2,0 |
 
-# 8. Wnioski I podsumowanie - TODO
+Konfigurację wybrano według najkrótszego czasu całości, dlatego dla CUDA jest to blok 512, choć najszybsze obliczenia daje blok 64–128 (7.3); różnice czasu całości między blokami mieszczą się w rozrzucie odczytu pliku.
 
-**Co tu wpisać:**
+# 8. Wnioski i podsumowanie
 
-- Odpowiedź na każde z 3 pytań z punktu 2.1, z odwołaniem do wyników z rozdziału 7.
-- Kiedy opłaca się tryb przyrostowy. Oczekiwanie do sprawdzenia: zysk pojawia się tylko przy kroku wyraźnie mniejszym od okna; przy domyślnym kroku równym oknu zysku nie ma.
-- Wyjaśnienie, gdy wersja równoległa nie przyspiesza (np. odczyt pliku, transfery). Wnioski muszą wynikać z pomiarów także w takim przypadku.
-- Ograniczenia projektu, np. jeden komputer, ograniczony rozmiar plików.
+**1. Czy wszystkie wersje dają ten sam wynik co wersja referencyjna?** Tak. OpenMP i MPI dają wynik identyczny bit w bit, bo używają tych samych funkcji z common/entropy_common.hpp i tej samej kolejności sumowania. CUDA różni się najwyżej o 1·10⁻¹², co wynika z innej kolejności sumowania i innej implementacji log2. Listy zmian są we wszystkich wersjach identyczne. Tryb przyrostowy daje dokładnie ten sam wynik co liczenie od zera, bo histogram zawiera liczby całkowite (rozdział 5.3).
+
+**2. Ile przyspieszają wersje równoległe, gdy doliczymy odczyt pliku, przesyłanie danych i komunikację?** Dużo mniej niż same obliczenia. Dla 1 GiB obliczenia przyspieszają 4,3–4,7 razy na 6 rdzeniach (OpenMP i MPI) i 44 razy na GPU, a całość tylko 1,9–3,1 razy. Powodem jest odczyt pliku (0,7–0,8 s, około jednej trzeciej czasu wersji referencyjnej), który w wersji referencyjnej, OpenMP i CUDA jest sekwencyjny. Zgodnie z prawem Amdahla ogranicza to przyspieszenie całości do około 3. Najlepszy czas całości ma MPI, w którym każdy proces czyta swój fragment sam, bo zrównolegla także odczyt. Rozsyłanie danych przez proces 0 jest najgorszym wariantem: jeden proces czyta cały plik, a potem wysyła 1 GiB do pozostałych. Na GPU transfer na kartę (0,09 s) trwa dłużej niż same obliczenia (0,03 s). Wszystkie wyniki MPI są lokalne (1 węzeł) i nie mówią nic o skalowaniu na klastrze.
+
+**3. Czy zmiany entropii pokazują granice segmentów doklejonych do pliku i jak dokładnie?** Tak. Przy domyślnych ustawieniach (W = S = 4096 B, próg 1,0) program znajduje wszystkie 3 granice w segmenty.bin bez fałszywych zmian, z błędem najwyżej 1808 B, czyli mniejszym od długości okna. Mniejszy krok poprawia dokładność do kilkudziesięciu bajtów, ale jedna granica daje wtedy kilka sąsiednich zmian. Zbyt małe okno i krok przy stałym progu mogą granicę pominąć, bo entropia zmienia się stopniowo w kilku małych skokach (W = 256, S = 64).
+
+**Kiedy opłaca się tryb przyrostowy.** Tylko gdy krok jest wyraźnie mniejszy od okna. Przy S = W tryb przyrostowy jest o 7–35% wolniejszy, przy S = W/4 i mniejszym szybszy o 12–130%. Zysk jest ograniczony, bo przy małym kroku przeważa koszt liczenia entropii z 256 koszyków dla każdego okna. Na GPU zysk jest najmniejszy (ok. 15%).
+
+**Ograniczenia projektu.**
+
+- Pomiary na jednym komputerze z 6 rdzeniami bez hyper-threadingu; MPI tylko lokalnie.
+- WSL2 to maszyna wirtualna z 7,7 GiB pamięci. Pomiary mają duży rozrzut, a największe pliki (1 GiB) mogą wypaść z pamięci podręcznej. Raz wymusiło to powtórzenie pomiarów GPU dla 1 GiB.
+- Odczyt pliku mierzymy z pamięci podręcznej systemu (po rozgrzewce), nie z zimnego dysku.
+- Cały plik musi zmieścić się w pamięci RAM (i w pamięci GPU w wersji CUDA).
+- Pliki testowe do pomiarów są syntetyczne; wyniki zależności od zawartości dotyczą tylko trzech skrajnych przypadków.

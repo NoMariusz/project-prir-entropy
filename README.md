@@ -14,20 +14,21 @@ Program ma cztery wersje, które przetwarzają te same pliki i dają ten sam wyn
 | ---------------- | -------- | ------------------------------- | ----- |
 | `entropy_seq`    | `seq/`   | C++17, g++ 11.4                 | MG    |
 | `entropy_omp`    | `omp/`   | C++17, g++ 11.4, OpenMP         | MG    |
-| `entropy_mpi`    | `mpi/`   | MPI, język: [do ustalenia]      | KŚ    |
-| `entropy_gpu`    | `gpu/`   | CUDA lub OpenCL: [do ustalenia] | KŚ    |
+| `entropy_mpi`    | `mpi/`   | C++17, g++ 11.4, Open MPI       | KŚ    |
+| `entropy_gpu`    | `gpu/`   | CUDA 12, C++17 (nvcc)           | KŚ    |
 | generator plików | `tools/` | Python 3                        | MG    |
+| testy, pomiary, wykresy | `tools/` | Python 3, matplotlib | KŚ    |
 
 ## Struktura repozytorium
 
 ```
 README.md
-common/     kod wspólny dla seq i omp
+common/     kod wspólny dla wszystkich wersji
 seq/        wersja referencyjna (sekwencyjna)
 omp/        wersja OpenMP
 mpi/        wersja MPI
-gpu/        wersja CUDA lub OpenCL
-tools/      generator plików testowych
+gpu/        wersja CUDA
+tools/      generator plików testowych, testy, pomiary i wykresy
 data/       pliki testowe; wygenerowane nie trafiają do gita, w repozytorium
             są tylko dwa statyczne: lorem_ipsum.txt i only_text.pdf
 results/    surowe wyniki pomiarów (CSV) i pliki, z których powstają wykresy
@@ -57,7 +58,7 @@ Parametry dodatkowe:
 
 - `entropy_omp`: `--threads N` (bez parametru liczbę wątków ustala OpenMP).
 - `entropy_gpu`: `--block N`, rozmiar bloku wątków (domyślnie 256).
-- `entropy_mpi`: liczbę procesów podaje się w `mpirun -np P`.
+- `entropy_mpi`: liczbę procesów podaje się w `mpirun -np P`; `--dist read|send` – sposób dostarczenia danych: każdy proces czyta swój fragment sam (MPI-IO, domyślnie) albo proces 0 czyta cały plik i rozsyła fragmenty.
 
 Zasady: W ≥ 1, 1 ≤ S ≤ W, próg ≥ 0. Kody wyjścia: 0 – sukces, 1 – błędne parametry (komunikat na stderr), 2 – błąd odczytu lub zapisu.
 
@@ -157,7 +158,7 @@ calosc,1.010000
 - Każde okno jest liczone dokładnie raz, z pozycją globalną w pliku.
 - Pomiary na jednym komputerze oznaczamy jako lokalne.
 
-### `entropy_gpu` – CUDA lub OpenCL (KŚ)
+### `entropy_gpu` – CUDA (KŚ)
 
 - Plik trafia na urządzenie raz, a z powrotem wraca tylko tablica entropii.
 - Proponowany układ: jeden blok wątków na okno, histogram w pamięci współdzielonej zliczany operacjami atomowymi, entropia w `double` liczona redukcją w bloku.
@@ -231,4 +232,30 @@ Pliki źródłowe:
 
 Wyniki `entropy_omp` są identyczne (bit w bit) z `entropy_seq` dla każdej liczby wątków, bo każde okno liczy ta sama funkcja.
 
-Wersje MPI i GPU: [do uzupełnienia przez KŚ].
+Wersje KŚ (Ubuntu 22.04 w WSL2: `sudo apt install build-essential openmpi-bin libopenmpi-dev python3-matplotlib` oraz CUDA Toolkit 12):
+
+```
+make -C mpi                                   # buduje mpi/entropy_mpi (mpicxx)
+mpirun -np 4 mpi/entropy_mpi --input data/segmenty.bin --out results/mpi
+mpirun -np 4 mpi/entropy_mpi --input data/segmenty.bin --dist send --out results/mpi_send
+make -C gpu                                   # buduje gpu/entropy_gpu (nvcc, domyślnie sm_61)
+make -C gpu ARCH=sm_86                        # inna karta: jej compute capability
+gpu/entropy_gpu --input data/segmenty.bin --block 256 --out results/gpu
+```
+
+Pliki źródłowe:
+
+- `mpi/main.cpp` – wersja MPI. Proces r liczy pełne okna [F·r/P, F·(r+1)/P) i potrzebuje bajtów od początku swojego pierwszego okna do końca ostatniego (zakładka W − S z sąsiadem). Okno niepełne liczy ostatni proces. `--dist read`: każdy proces czyta swój fragment przez `MPI_File_read_at`. `--dist send`: proces 0 czyta cały plik i wysyła fragmenty przez `MPI_Send` (fragmenty się nakładają, a `MPI_Scatterv` nie pozwala czytać tego samego bajtu bufora dwa razy). Wyniki zbiera `MPI_Gatherv` pod globalne numery okien. Etapy mierzone `MPI_Wtime` między barierami, więc obejmują najwolniejszy proces. Obliczenia używają `compute_range` z `common/`, więc wynik jest identyczny (bit w bit) z `entropy_seq`.
+- `gpu/main.cu` – wersja CUDA. Plik jest czytany do pamięci przypiętej i kopiowany na GPU raz; wraca tylko tablica entropii. Tryb `full`: blok liczy okno (pętla po oknach co `gridDim.x`), histogram 256 liczników `unsigned int` w pamięci współdzielonej zliczany `atomicAdd`, entropia w `double` sumowana redukcją drzewiastą w bloku. Tryb `incremental`: tyle bloków, ile GPU uruchamia naraz, każdy z ciągłym zakresem okien. Kontekst CUDA powstaje przed pomiarem czasu. Inna kolejność sumowania i `log2` z biblioteki CUDA dają różnice rzędu 1e-15 względem `entropy_seq`.
+
+Testy, pomiary i wykresy (z katalogu głównego, po zbudowaniu wszystkich wersji):
+
+```
+python3 tools/check.py                        # testy poprawności względem entropy_seq
+python3 tools/bench.py --data ~/entropy-data --counts 1,2,4,6 --repeats 7  # pomiary → results/pomiary.csv
+python3 tools/plots.py                        # wykresy → results/wykresy, tabele → results/tabele
+```
+
+- `tools/check.py` – porównuje `entropia.csv` i `zmiany.csv` każdej wersji (OpenMP: 1, 2, 3, 8 wątków; MPI: 1, 3, 8 procesów, oba tryby `--dist`; GPU: bloki 32, 256, 1024; tryby `full` i `incremental`) z `entropy_seq` w trybie `full` dla wszystkich plików testowych i kilku par (W, S), w tym plików krótszych od okna i większej liczby procesów niż okien. Sprawdza też wartości oczekiwane z tabeli generatora i kody wyjścia.
+- `tools/bench.py` – rozgrzewka i `--repeats` pomiarów każdej konfiguracji (domyślnie 5, w sprawozdaniu 7); eksperymenty: skalowanie (100 MiB, 500 MiB, 1 GiB; p z `--counts`, w sprawozdaniu 1, 2, 4, 6), GPU (rozmiar bloku × zawartość pliku), tryb przyrostowy (S = 4096, 1024, 256, 64), dokładność granic w `segmenty.bin`. Duże pliki `stale_N.bin` i `wzorzec16_N.bin` tworzy sam. Dane najlepiej trzymać na dysku Linuksa, nie w `/mnt/c`.
+- `tools/plots.py` – mediana i rozrzut (min–max), S(p), E(p), GiB/s, zestawienie wersji i dokładność granic.
