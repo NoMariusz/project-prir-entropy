@@ -1,0 +1,2 @@
+# Build with LuaLaTeX (used by latexmk, VS Code LaTeX Workshop, Overleaf)
+$pdf_mode = 4;
