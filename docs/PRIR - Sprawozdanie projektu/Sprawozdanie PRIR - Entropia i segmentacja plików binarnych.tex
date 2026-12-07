@@ -1,0 +1,1475 @@
+% !TEX program = lualatex
+\documentclass[polish]{unireport}
+
+% ---------------- Metadane ----------------
+\university{Politechnika Krakowska}
+\faculty{Wydział Informatyki i Matematyki}
+\course{Programowanie Równoległe i Rozproszone}
+\title{Entropia i segmentacja plików binarnych}
+\reportno{}  % sprawozdanie z projektu, bez numeru laboratorium
+\author{Mariusz Gosławski, Krzysztof Śliwiński}
+% \studentid{}  % pominięty: sprawozdanie ma dwóch autorów
+\date{\today}
+
+% ---------------- Pakiety i makra ----------------
+\usepackage{tabularx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+
+\sisetup{exponent-product=\cdot}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcommand{\opt}[1]{\texttt{-{}-#1}}
+\lstset{basicstyle=\ttfamily\footnotesize, columns=fixed, basewidth=0.525em}
+\lstdefinestyle{plain}{numbers=none, basicstyle=\ttfamily\small}
+
+% Schematy blokowe
+\tikzset{
+  every node/.style={font=\footnotesize, align=center},
+  box/.style={draw=urprimary, fill=urprimary!6, rounded corners=2pt,
+              text width=#1, inner sep=3pt, minimum height=8mm},
+  box/.default=66mm,
+  dec/.style={draw=uraccent!70!black, fill=uraccent!12, diamond, aspect=3,
+              inner sep=0.5pt},
+  term/.style={draw=red!55!black, fill=red!6, rounded corners=6pt,
+               inner sep=4pt, minimum height=7mm},
+  arr/.style={-{Stealth[length=2mm]}, draw=urgray, thick},
+  ln/.style={draw=urgray, thick},
+  lbl/.style={font=\scriptsize\itshape, text=urgray, fill=white, inner sep=1pt},
+  node distance=5mm,
+}
+
+\begin{document}
+\maketitle
+
+\vspace{-0.6em}
+\noindent\begin{tabular}{@{}ll@{}}
+  \textbf{Temat:} & nr 16 (C05) -- Entropia i segmentacja plików binarnych \\
+  \textbf{Kierunek:} & Informatyka, studia stacjonarne, specjalność Cyberbezpieczeństwo \\
+  \textbf{Repozytorium:} & \url{https://github.com/NoMariusz/project-prir-entropy} \\
+\end{tabular}
+
+\begin{summary}
+Sprawozdanie opisuje projekt nr 16 (C05) z przedmiotu Programowanie Równoległe
+i Rozproszone. Przygotowano program wiersza poleceń, który dzieli plik na okna, w każdym
+oknie liczy entropię Shannona rozkładu bajtów i wskazuje miejsca, w których entropia
+zmienia się bardziej niż zadany próg. Program powstał w czterech wersjach: referencyjnej
+(sekwencyjnej), OpenMP, MPI i CUDA. Jako rozszerzenie dla zespołu dwuosobowego każda
+wersja ma także tryb przyrostowej aktualizacji histogramu. Sprawozdanie przedstawia
+założenia, implementacje, testy poprawności, metodykę pomiarów, wyniki i wnioski.
+\end{summary}
+
+\section*{Podział pracy}
+\addcontentsline{toc}{section}{Podział pracy}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Podział pracy}\label{tab:podzial}
+  \begin{tabular}{ll}
+    \toprule
+    Zadanie & Osoba \\
+    \midrule
+    Przygotowanie repozytorium (\texttt{README.md}) & Mariusz \\
+    Generator plików testowych & Mariusz \\
+    Wersja referencyjna (sekwencyjna) & Mariusz \\
+    Wersja OpenMP & Mariusz \\
+    Wersja MPI & Krzysiek \\
+    Wersja CUDA & Krzysiek \\
+    Testy poprawności i pomiary & Krzysiek \\
+    Wykresy & Krzysiek \\
+    Sprawozdanie: rozdziały 1--3 & Mariusz \\
+    Sprawozdanie: rozdział 4 & każdy dla swoich wersji \\
+    Sprawozdanie: rozdziały 5--8, w tym podsumowanie & Krzysiek \\
+    Prezentacja & Mariusz, Krzysiek \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\clearpage
+\begin{spacing}{1}\setlength{\parskip}{0pt}
+\tableofcontents
+\end{spacing}
+
+% =====================================================================
+\clearpage
+\section{Wstęp}\label{sec:wstep}
+
+\subsection{Opis problemu}
+
+Każdy plik to ciąg bajtów. Plik może mieć w środku części o różnej budowie, na
+przykład nagłówek, zwykły tekst, obszar wypełniony zerami albo dane skompresowane. Te
+części zwykle nie są nigdzie opisane i nie widać ich gołym okiem.
+
+Prosty sposób, żeby je znaleźć, to podzielić plik na kolejne okna o stałej długości
+i w każdym oknie policzyć entropię rozkładu bajtów. Entropia mówi, jak bardzo
+zróżnicowane są bajty w oknie. Gdy entropia sąsiednich okien wyraźnie się różni,
+w tym miejscu najpewniej kończy się jedna część pliku i zaczyna druga.
+
+Program z tego projektu robi dokładnie to. Wynikiem jest wykres entropii względem
+pozycji w pliku oraz lista miejsc, w których entropia zmienia się bardziej niż zadany
+próg. Program wskazuje tylko, gdzie są granice. Nie rozpoznaje, czym są obszary między
+nimi.
+
+Sama wysoka entropia nie dowodzi, że plik jest złośliwy lub zaszyfrowany. Oznacza
+tylko, że bajty w oknie są rozłożone równomiernie. Tak samo wyglądają zwykłe pliki ZIP,
+JPEG czy MP4.
+
+Liczenie histogramów dla dużego pliku to dużo prostej pracy na każdym bajcie. Okna
+można jednak liczyć niezależnie od siebie, więc to zadanie dobrze nadaje się do
+zrównoleglenia. Dlatego program powstał w czterech wersjach: sekwencyjnej, OpenMP, MPI
+oraz CUDA lub OpenCL.
+
+\subsection{Entropia Shannona}\label{sec:shannon}
+
+Dla okna o długości $n$ bajtów liczymy histogram $c_0, \ldots, c_{255}$, czyli ile razy
+wystąpił każdy z 256 możliwych bajtów. Udział bajtu $i$ to $p_i = c_i / n$. Entropia
+okna:
+\begin{equation}\label{eq:entropia}
+  H(X) = -\sum_{i=0}^{255} p_i \log_2 p_i .
+\end{equation}
+Składniki z $p_i = 0$ pomijamy, a wynik jest w bitach na bajt, od 0 do 8. Przykładowe
+wartości zawiera \cref{tab:entropia-przyklady}.
+
+\begin{table}[H]
+  \centering
+  \caption{Entropia okna dla typowych zawartości}\label{tab:entropia-przyklady}
+  \begin{tabular}{lc}
+    \toprule
+    Zawartość okna & Entropia [bit/bajt] \\
+    \midrule
+    jeden powtarzany bajt, np.\ same zera & 0 \\
+    dwa różne bajty, każdy w połowie okna & 1 \\
+    16 różnych bajtów, każdy równie często & 4 \\
+    zwykły tekst & ok.\ 4--5 \\
+    dane skompresowane lub zaszyfrowane & blisko 8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Zastosowania analizy entropii}
+
+Wykres entropii pliku to popularne narzędzie w analizie plików binarnych, zwłaszcza
+w cyberbezpieczeństwie. Kilka typowych zastosowań:
+\begin{itemize}
+  \item \textbf{Analiza oprogramowania układowego (firmware).} Obraz pamięci urządzenia
+    często składa się z kilku sklejonych części: programu rozruchowego, skompresowanego
+    systemu plików i pustych obszarów. Wykres entropii szybko pokazuje, gdzie te części
+    się zaczynają. Taką funkcję ma na przykład narzędzie binwalk.
+  \item \textbf{Wstępna analiza złośliwego oprogramowania.} Programy spakowane lub
+    zaszyfrowane mają długie obszary o entropii bliskiej 8. To sygnał, że kod trzeba
+    najpierw rozpakować, ale jeszcze nie dowód, że program jest groźny.
+  \item \textbf{Informatyka śledcza.} Na dysku lub w pliku można szukać obszarów
+    zaszyfrowanych albo ukrytych danych doklejonych na końcu pliku.
+  \item \textbf{Wybór metody kompresji.} Obszary o wysokiej entropii są już
+    skompresowane i nie opłaca się ich kompresować ponownie.
+\end{itemize}
+
+We wszystkich tych przypadkach entropia jest tylko pierwszym krokiem. Wskazuje miejsca
+warte uwagi, a ostateczną ocenę trzeba wykonać innymi metodami.
+
+% =====================================================================
+\clearpage
+\section{Cel i zakres projektu}\label{sec:cel}
+
+\subsection{Cel projektu}
+
+Celem projektu jest przygotowanie programu, który dzieli plik na okna, w każdym oknie
+liczy entropię rozkładu bajtów i wskazuje miejsca, w których entropia wyraźnie się
+zmienia. Dodatkowo zapewnia on obsługę końcowego niepełnego okna i pomija składniki
+histogramu o zerowym prawdopodobieństwie.
+
+Program powstał w czterech wersjach:
+\begin{itemize}
+  \item sekwencyjnej, która jest wersją referencyjną i wzorcem do testów,
+  \item OpenMP, z obliczeniami na wielu wątkach jednego procesora,
+  \item MPI, z obliczeniami w wielu procesach, także na kilku komputerach,
+  \item CUDA lub OpenCL, z obliczeniami na karcie graficznej.
+\end{itemize}
+
+Wszystkie wersje mają te same parametry, przetwarzają te same pliki i zapisują wynik
+w tym samym formacie. Dzięki temu można porównać wyniki okno po oknie i zmierzyć, ile
+zyskujemy na równoległości.
+
+Ponadto celem projektu jest analiza uzyskanych wyników i porównanie przygotowanych
+wersji w ramach niniejszego sprawozdania. Uzyskane wyniki powinny dostarczyć odpowiedzi
+na poniższe pytania (odpowiedzi w rozdziale~\ref{sec:wnioski}):
+\begin{enumerate}
+  \item Czy wszystkie wersje dają ten sam wynik co wersja referencyjna?
+  \item Ile przyspieszają wersje równoległe, gdy doliczymy odczyt pliku, przesyłanie
+    danych i komunikację?
+  \item Czy zmiany entropii pokazują granice segmentów doklejonych do pliku i jak
+    dokładnie?
+\end{enumerate}
+
+\clearpage
+\subsection{Zakres}
+
+W zakresie projektu są:
+\begin{itemize}
+  \item program wiersza poleceń w czterech wersjach: referencyjnej, OpenMP, MPI oraz
+    CUDA lub OpenCL,
+  \item okna o stałej długości i stałym kroku oraz stały próg zmiany,
+  \item obsługa przypadków brzegowych: pusty plik, plik krótszy od okna, ostatnie
+    niepełne okno,
+  \item rozszerzenie dla zespołu dwuosobowego: przyrostowa aktualizacja histogramu
+    (opis w~\ref{sec:przyrostowa}),
+  \item generator plików testowych o znanej zawartości i znanych granicach segmentów,
+  \item testy poprawności każdej wersji względem wersji referencyjnej,
+  \item pomiary czasu, przyspieszenia, efektywności i przepustowości oraz wykresy.
+\end{itemize}
+
+Poza zakresem projektu są:
+\begin{itemize}
+  \item rozpoznawanie rodzaju danych w oknie (tekst, kod, obraz itp.),
+  \item ocena, czy plik jest złośliwy lub zaszyfrowany,
+  \item adaptacyjny krok okna (drugie możliwe rozszerzenie z karty tematu),
+  \item interfejs graficzny (program obsługuje się z wiersza poleceń).
+\end{itemize}
+
+% =====================================================================
+\clearpage
+\section{Założenia}\label{sec:zalozenia}
+
+\subsection{Dane wejściowe i parametry}\label{sec:parametry}
+
+Wejściem jest dowolny plik, w dowolnym formacie, który program czyta jako ciąg bajtów.
+Do testów i pomiarów używamy plików z generatora (opis w~\ref{sec:pliki}) oraz dwóch
+prawdziwych plików: \texttt{lorem\_ipsum.txt} (tekst) i \texttt{only\_text.pdf}
+(dokument PDF).
+
+Każda wersja to osobny program z tymi samymi parametrami (\cref{tab:parametry}), np.:
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[style=plain]
+entropy_seq --input plik.bin --window 4096 --step 4096 --threshold 1.0
+\end{lstlisting}
+\end{minipage}
+
+\begin{table}[H]
+  \centering
+  \caption{Parametry programu}\label{tab:parametry}
+  \begin{tabular}{llr}
+    \toprule
+    Parametr & Znaczenie & Domyślnie \\
+    \midrule
+    \opt{input} & ścieżka do pliku & wymagany \\
+    \opt{window} & długość okna $W$ w bajtach & 4096 \\
+    \opt{step} & krok okna $S$ w bajtach & 4096 \\
+    \opt{threshold} & próg zmiany entropii [bit/bajt] & \num{1.0} \\
+    \opt{mode} & \texttt{full} -- histogram od zera, \texttt{incremental} --
+      przyrostowo (\ref{sec:przyrostowa}) & \texttt{full} \\
+    \opt{out} & katalog na wyniki & \texttt{./results} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Program sprawdza parametry przed rozpoczęciem pracy:
+\begin{itemize}
+  \item $W \geq 1$,
+  \item $1 \leq S \leq W$, więc okna nie mają przerw między sobą i każdy bajt pliku
+    trafia do co najmniej jednego okna,
+  \item próg $\geq 0$,
+  \item nieznany parametr albo parametr bez wartości to błąd.
+\end{itemize}
+
+Kody wyjścia:
+\begin{itemize}
+  \item 0 -- sukces,
+  \item 1 -- błędne parametry (komunikat na \texttt{stderr}),
+  \item 2 -- błąd odczytu pliku lub zapisu wyników.
+\end{itemize}
+
+Parametry dodatkowe poszczególnych wersji (liczba wątków, liczba procesów, rozmiar
+bloku GPU) opisuje rozdział~\ref{sec:impl}.
+
+\clearpage
+\subsection{Reguły liczenia okien}\label{sec:okna}
+
+Plik ma $N$ bajtów, okno ma długość $W$, a krok wynosi $S$.
+\begin{itemize}
+  \item \textbf{Okno pełne} nr $k$ obejmuje bajty od $k \cdot S$ do $k \cdot S + W - 1$.
+    Pełnych okien jest $F = \left\lfloor (N - W) / S \right\rfloor + 1$, gdy
+    $N \geq W$, a w przeciwnym razie $F = 0$.
+  \item \textbf{Okno niepełne} (najwyżej jedno) powstaje, gdy ostatnie pełne okno nie
+    sięga końca pliku. Zaczyna się w bajcie $F \cdot S$ i obejmuje resztę pliku. Gdy
+    plik jest krótszy od okna, jest to jedyne okno. Entropię okna niepełnego liczymy
+    z dostępnych bajtów, a okno oznaczamy w wyniku jako niepełne.
+  \item \textbf{Pusty plik} nie ma okien. Pliki wynikowe zawierają wtedy tylko nagłówki.
+  \item Gdy $S < W$, okna na siebie nachodzą i ten sam bajt należy do kilku okien. Gdy
+    $S = W$, okna leżą jedno za drugim.
+\end{itemize}
+
+Przykład: $N = \num{10000}$, $W = S = 4096$ daje pełne okna 0 (bajty 0--4095) i 1
+(4096--8191) oraz okno niepełne nr 2 od bajtu 8192 o długości 1808.
+
+Entropię każdego okna liczymy tak samo we wszystkich wersjach:
+\begin{itemize}
+  \item histogram zawiera liczby całkowite, więc we wszystkich wersjach jest identyczny,
+  \item obliczenia wykonujemy w typie \texttt{double}, a składniki z $c_i = 0$ pomijamy,
+  \item sumujemy po $i$ rosnąco od 0 do 255, bo inna kolejność dodawania liczb
+    zmiennoprzecinkowych może dać minimalnie inny wynik,
+  \item wersje sekwencyjna i OpenMP są kompilowane bez opcji \texttt{-ffast-math},
+    ponieważ ta opcja pozwala kompilatorowi zmienić kolejność sumowania.
+\end{itemize}
+
+\clearpage
+\subsection{Wykrywanie zmian}\label{sec:zmiany}
+
+\begin{itemize}
+  \item Zmiana występuje między oknem $k$ a $k + 1$, gdy
+    $|H(k+1) - H(k)| > \text{próg}$. Pozycją zmiany jest początek okna $k + 1$.
+  \item Różnica równa progowi nie jest zmianą.
+  \item Porównujemy tylko okna pełne. Okno niepełne pomijamy, bo jest krótsze i jego
+    entropia nie jest porównywalna z sąsiadem.
+  \item Program wskazuje granicę z dokładnością do kroku $S$. Prawdziwa granica leży
+    zwykle wewnątrz któregoś okna, więc wykryta pozycja może się od niej różnić
+    najwyżej o mniej więcej długość okna. Mniejszy krok pozwala dokładniej wskazać
+    granicę, ale wymaga liczenia większej liczby okien.
+  \item Przy nachodzących oknach ($S < W$) entropia zmienia się łagodniej, bo okno
+    przechodzi przez granicę stopniowo. Jedna granica może wtedy dać kilka zmian
+    w sąsiednich pozycjach albo żadnej, jeśli każdy pojedynczy skok jest mniejszy od
+    progu. Wpływ tego ograniczamy doborem progu.
+  \item Wykrywanie zmian to jedno przejście po tablicy $F$ liczb, więc jest bardzo tanie.
+    Wszystkie wersje wykonują je sekwencyjnie tą samą funkcją na gotowej tablicy
+    entropii. Zrównoleglamy tylko histogramy i entropię.
+\end{itemize}
+
+Przykład: dla kolejnych okien o entropii \num{4.5}; \num{4.6}; \num{7.9}; \num{7.9}
+i progu \num{1.0} jedyna zmiana jest między oknami nr 1 i 2 (różnica \num{3.3}),
+w pozycji $2 \cdot S$.
+
+\subsection{Przyrostowa aktualizacja histogramu (rozszerzenie)}\label{sec:przyrostowa}
+
+Gdy okno przesuwa się o krok mniejszy od swojej długości, część bajtów zostaje w oknie.
+Zamiast liczyć histogram od zera, odejmujemy bajty, które wypadły z okna, i dodajemy te,
+które weszły. Entropię liczymy dalej z całego histogramu, więc wynik musi być
+identyczny jak przy liczeniu od zera. Tryb włącza parametr \opt{mode}
+\texttt{incremental}. Jednak przy użyciu tego trybu zysk czasu może pojawić się tylko
+przy $S$ wyraźnie mniejszym od $W$.
+
+\clearpage
+\subsection{Format wyniku}\label{sec:format}
+
+Program zapisuje trzy pliki CSV. \texttt{entropia.csv} zawiera jeden wiersz na okno
+(\cref{lst:csv-entropia}), \texttt{czasy.csv} -- czasy trwania poszczególnych etapów
+(\cref{lst:csv-czasy}), a \texttt{zmiany.csv} -- listę zmian przekraczających ustalony
+próg: pozycję zmiany w bajtach oraz entropię przed i po (\cref{lst:csv-zmiany}).
+
+\noindent\begin{minipage}[t]{0.56\linewidth}
+\begin{lstlisting}[style=plain, caption={Przykładowy plik \texttt{entropia.csv}}, label={lst:csv-entropia}]
+okno,poczatek,dlugosc,entropia,niepelne
+0,0,4096,7.735312384543,0
+1,1024,4096,7.961076792262,0
+2,2048,4096,7.809322583805,0
+3,3072,4096,7.365390706299,0
+4,4096,4096,6.821844878775,0
+\end{lstlisting}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.38\linewidth}
+\begin{lstlisting}[style=plain, caption={Przykładowy plik \texttt{czasy.csv}}, label={lst:csv-czasy}]
+etap,czas_s
+odczyt,0.000834
+obliczenia,0.017739
+wykrywanie_zmian,0.000001
+zapis,0.000940
+calosc,0.019514
+\end{lstlisting}
+\end{minipage}
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[style=plain, caption={Przykładowy plik \texttt{zmiany.csv}}, label={lst:csv-zmiany}]
+pozycja,entropia_przed,entropia_po,roznica
+183296,6.347664566236,5.165865850681,1.181798715555
+366592,7.145766749499,5.862761187348,1.283005562151
+367616,5.862761187348,3.717886939667,2.144874247681
+\end{lstlisting}
+\end{minipage}
+
+Etapy mierzone w \texttt{czasy.csv} opisuje \cref{tab:etapy}.
+
+\begin{table}[H]
+  \centering
+  \caption{Etapy mierzone w pliku \texttt{czasy.csv}}\label{tab:etapy}
+  \begin{tabular}{ll}
+    \toprule
+    Etap & Co obejmuje \\
+    \midrule
+    \texttt{odczyt} & wczytanie całego pliku do pamięci \\
+    \texttt{obliczenia} & histogramy i entropia wszystkich okien, czyli rdzeń obliczeń \\
+    \texttt{wykrywanie\_zmian} & porównanie sąsiednich okien \\
+    \texttt{zapis} & zapis plików CSV \\
+    \texttt{calosc} & cały program od odczytu do zapisu \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+W przypadku tego pliku z wynikami dokładnej analizie poddany zostanie jedynie czas
+„obliczenia” lub „całość”, jako że to na ich wartość będzie wpływać zrównoleglanie,
+które w tym projekcie ma dotyczyć obliczeń entropii (w tym budowania histogramów
+i dzielenia). Etap „wykrywanie\_zmian” ani operacje odczytu i zapisu nie są celem
+zrównoleglania. Czasy pozostałych etapów umieszczono, aby spełnić wymogi z sekcji
+„Czas i skalowanie” wytycznych projektu.
+
+\clearpage
+\subsection{Dobór parametrów okna i progu}\label{sec:dobor}
+
+Wynik programu zależy od trzech parametrów, a każdy z nich coś daje i coś kosztuje:
+\begin{itemize}
+  \item \textbf{Długość okna $W$.} Krótkie okno pokazuje drobne zmiany, ale entropia jest
+    mniej dokładna, bo okno ma mało bajtów. Okno krótsze niż 256~B nigdy nie osiągnie
+    entropii 8, nawet dla danych losowych. Długie okno daje stabilny wynik, ale rozmywa
+    małe obszary i gorzej wskazuje granice.
+  \item \textbf{Krok $S$.} Mniejszy krok dokładniej wskazuje granice, ale liczba okien
+    rośnie mniej więcej $W/S$ razy, a z nią czas obliczeń. Tu właśnie może pomóc tryb
+    przyrostowy (\ref{sec:przyrostowa}).
+  \item \textbf{Próg (\texttt{threshold}).} Niski próg wykrywa też drobne wahania, czyli
+    daje fałszywe zmiany. Wysoki próg może pominąć granice między podobnymi obszarami,
+    np.\ tekstem i kodem.
+\end{itemize}
+
+Jako wartości domyślne przyjęliśmy $W = S = 4096$~B i próg \num{1.0}~bit/bajt. 4096~B
+to typowy rozmiar strony pamięci i sektora dysku, a jednocześnie to wystarczająco dużo
+bajtów, żeby entropia danych losowych była bliska 8.
+
+% =====================================================================
+\clearpage
+\section{Implementacje}\label{sec:impl}
+
+\subsection{Wersja referencyjna}\label{sec:ref}
+
+Język: C++17, kompilator g++ 11.4, flagi \texttt{-std=c++17 -O2 -Wall -Wextra}.
+
+Wersja referencyjna to najprostsza wersja programu, a jej wyniki są wzorcem dla
+pozostałych. Kod jest podzielony na dwa pliki:
+\begin{itemize}
+  \item \texttt{seq/main.cpp} -- funkcja \texttt{main}, która wywołuje kolejne etapy
+    i mierzy ich czas,
+  \item \texttt{common/entropy\_common.hpp} -- kod wspólny z wersją OpenMP: odczyt
+    parametrów i pliku, podział na okna, entropia, wykrywanie zmian i zapis plików CSV.
+\end{itemize}
+
+Najważniejsze decyzje zawiera \cref{tab:decyzje-ref}, a działanie programu
+\cref{fig:schemat-ref}.
+
+\begin{table}[H]
+  \centering\small
+  \caption{Najważniejsze decyzje -- wersja referencyjna}\label{tab:decyzje-ref}
+  \begin{tabularx}{\linewidth}{@{}P{5.2cm}L@{}}
+    \toprule
+    Decyzja & Powód \\
+    \midrule
+    Cały plik w pamięci zamiast czytania porcjami & Najprostszy kod. Okna mogą na
+      siebie nachodzić, a przy czytaniu porcjami trzeba by pilnować bajtów na
+      granicach porcji. Aczkolwiek plik musi się zmieścić w pamięci RAM. \\
+    \addlinespace
+    Okno niepełne zawsze liczone od zera & Ma inną długość, więc przyrostowe
+      poprawianie histogramu nie ma sensu. To tylko jedno okno. \\
+    \addlinespace
+    Kompilacja bez \texttt{-ffast-math} & Ta opcja pozwala zmienić kolejność
+      sumowania, a wynik ma być powtarzalny bit w bit. Aczkolwiek obliczenia mogą być
+      nieco wolniejsze. \\
+    \addlinespace
+    Wynik okna zapisywany pod numerem okna (\texttt{entropies[k]}) & Kolejność liczenia
+      okien nie wpływa na wynik. W wersjach równoległych każdy wątek pisze do innych
+      komórek. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \node[box] (A) {\texttt{parse\_args}\\odczyt i sprawdzenie parametrów};
+    \node[term, right=12mm of A] (X1) {kod wyjścia 1};
+    \node[box, below=of A] (B) {\texttt{read\_file}\\cały plik do pamięci ($N$ bajtów)};
+    \node[term, right=12mm of B] (X2) {kod wyjścia 2};
+    \node[box, below=of B] (C) {\texttt{full\_count}\\liczba pełnych okien $F$};
+    \node[dec, below=of C] (D) {\texttt{-{}-mode}};
+    \node[box=52mm, minimum height=12mm, below=7mm of D, xshift=-30mm] (E1)
+      {\texttt{compute\_range}\\każde okno: histogram od zera};
+    \node[box=52mm, minimum height=12mm, below=7mm of D, xshift=30mm] (E2)
+      {\texttt{compute\_range}\\pierwsze okno od zera, kolejne przyrostowo};
+    \coordinate (Em) at (E1.south -| D);
+    \node[dec, below=9mm of Em] (F) {\texttt{has\_partial}?\\czy jest okno niepełne};
+    \node[box, below=of F] (G) {\texttt{entropy\_of}\\okno niepełne od zera};
+    \node[box, below=of G] (H) {\texttt{detect\_changes}\\porównanie sąsiednich pełnych okien};
+    \node[box, below=of H] (I) {\texttt{write\_results}\\\texttt{entropia.csv}, \texttt{zmiany.csv}};
+    \node[box, below=of I] (J) {\texttt{write\_times}\\\texttt{czasy.csv}};
+
+    \draw[arr] (A) -- node[lbl, above=1pt] {błąd} (X1);
+    \draw[arr] (B) -- node[lbl, above=1pt] {błąd} (X2);
+    \draw[arr] (A) -- (B);
+    \draw[arr] (B) -- (C);
+    \draw[arr] (C) -- (D);
+    \draw[arr] (D.west) -| node[lbl, pos=0.3] {full} (E1.north);
+    \draw[arr] (D.east) -| node[lbl, pos=0.3] {incremental} (E2.north);
+    \coordinate (J1) at ($(F.north)+(0,4mm)$);
+    \draw[ln] (E1.south) |- (J1);
+    \draw[ln] (E2.south) |- (J1);
+    \draw[arr] (J1) -- (F.north);
+    \draw[arr] (F.south) -- node[lbl, right=2pt] {tak} (G.north);
+    \draw[arr] (F.east) -- ++(16mm,0) |- node[lbl, pos=0.25] {nie} (H.east);
+    \draw[arr] (G) -- (H);
+    \draw[arr] (H) -- (I);
+    \draw[arr] (I) -- (J);
+  \end{tikzpicture}
+  \caption{Działanie wersji referencyjnej}\label{fig:schemat-ref}
+\end{figure}
+
+\clearpage
+Funkcja \texttt{main} wykonuje te etapy po kolei. Przed i po każdym etapie odczytuje
+zegar \texttt{steady\_clock} (\cref{lst:czas}).
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=C++, caption={Pomiar czasu etapów w \texttt{seq/main.cpp} (fragment)}, label={lst:czas}]
+using Clock = std::chrono::steady_clock;
+
+static double seconds(Clock::time_point a, Clock::time_point b) {
+    return std::chrono::duration<double>(b - a).count();
+}
+
+auto t0 = Clock::now();
+std::vector<uint8_t> data = read_file(p.input);
+auto t1 = Clock::now();
+// ... obliczenia (t1-t2), wykrywanie zmian (t2-t3), zapis (t3-t4)
+write_times(p, {{"odczyt", seconds(t0, t1)},
+                {"obliczenia", seconds(t1, t2)},
+                {"wykrywanie_zmian", seconds(t2, t3)},
+                {"zapis", seconds(t3, t4)},
+                {"calosc", seconds(t0, t4)}});
+\end{lstlisting}
+\end{minipage}
+
+Przy odczycie pliku program wczytuje go do pamięci w trybie binarnym, więc żaden bajt
+nie jest zmieniany, np.\ przy końcach linii w systemie Windows (\cref{lst:read}).
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=C++, caption={Odczyt pliku (\texttt{common/entropy\_common.hpp})}, label={lst:read}]
+inline std::vector<uint8_t> read_file(const std::string& path) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f) fail(2, "Nie można otworzyć pliku: " + path);
+    std::streamoff size = f.tellg();
+    if (size < 0) fail(2, "Błąd odczytu pliku: " + path);
+    f.seekg(0);
+    std::vector<uint8_t> data((size_t)size);
+    if (size > 0 && !f.read((char*)data.data(), size)) fail(2, "Błąd odczytu pliku: " + path);
+    return data;
+}
+\end{lstlisting}
+\end{minipage}
+
+Liczenie okien i wyznaczanie, czy istnieje okno niepełne, jest zgodne z zasadami
+z punktu~\ref{sec:okna} (\cref{lst:okna}).
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=C++, caption={Liczba pełnych okien i okno niepełne (\texttt{common/entropy\_common.hpp})}, label={lst:okna}]
+// Liczba pełnych okien F.
+inline uint64_t full_count(uint64_t file_size, uint64_t window, uint64_t step) {
+    return file_size >= window ? (file_size - window) / step + 1 : 0;
+}
+
+// Czy istnieje okno niepełne [F*S, N).
+inline bool has_partial(uint64_t file_size, uint64_t window, uint64_t step,
+                        uint64_t full_windows) {
+    return file_size > 0 &&
+           (full_windows == 0 || (full_windows - 1) * step + window < file_size);
+}
+\end{lstlisting}
+\end{minipage}
+
+Natomiast liczenie entropii opiera się na histogramie w formie
+\texttt{uint64\_t hist[256]}, który jest zmienną lokalną i zawiera 256 liczb, czyli
+wartość bajtu jest od razu numerem licznika. Zgodnie z wytycznymi puste liczniki są
+pomijane (\texttt{continue}), bo $\log_2 0$ nie istnieje (\cref{lst:entropia}).
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=C++, caption={Entropia okna (\texttt{common/entropy\_common.hpp})}, label={lst:entropia}]
+// Entropia Shannona (bit/bajt) z histogramu `hist` okna o długości `len` bajtów.
+inline double entropy(const uint64_t hist[256], uint64_t len) {
+    double h = 0.0;
+    for (int i = 0; i < 256; i++) {
+        if (hist[i] == 0) continue;
+        double p = (double)hist[i] / len;
+        h -= p * std::log2(p);
+    }
+    return h;
+}
+
+// Entropia bajtów [begin, begin + len), histogram od zera.
+inline double entropy_of(const uint8_t* data, uint64_t begin, uint64_t len) {
+    uint64_t hist[256] = {0};
+    for (uint64_t i = begin; i < begin + len; i++) hist[data[i]]++;
+    return entropy(hist, len);
+}
+\end{lstlisting}
+\end{minipage}
+
+Okna liczy funkcja \texttt{compute\_range} (\cref{lst:range}). W trybie przyrostowym
+pierwsze okno zakresu ma liczony histogram od zera, a kolejne przez poprawienie
+histogramu. Precyzyjniej przy przejściu z okna $k - 1$ do okna $k$:
+\begin{itemize}
+  \item z początku okna wypada $S$ bajtów $[\mathit{prev},\ \mathit{prev} + S)$,
+  \item na końcu dochodzi $S$ bajtów $[\mathit{prev} + W,\ \mathit{prev} + W + S)$.
+\end{itemize}
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=C++, caption={Funkcja \texttt{compute\_range} (\texttt{common/entropy\_common.hpp})}, label={lst:range}]
+inline void compute_range(const uint8_t* data, uint64_t first_window, uint64_t end_window,
+                          uint64_t window, uint64_t step, bool incremental, double* entropies) {
+    if (!incremental) {
+        for (uint64_t k = first_window; k < end_window; k++)
+            entropies[k] = entropy_of(data, k * step, window);
+        return;
+    }
+
+    if (first_window >= end_window) return;
+    uint64_t hist[256] = {0};
+    uint64_t begin = first_window * step;
+    for (uint64_t i = begin; i < begin + window; i++) hist[data[i]]++;
+    entropies[first_window] = entropy(hist, window);
+    for (uint64_t k = first_window + 1; k < end_window; k++) {
+        uint64_t prev = (k - 1) * step;  // początek poprzedniego okna
+        for (uint64_t i = prev; i < prev + step; i++) hist[data[i]]--;  // wypadły
+        for (uint64_t i = prev + window; i < k * step + window; i++) hist[data[i]]++;  // weszły
+        entropies[k] = entropy(hist, window);
+    }
+}
+\end{lstlisting}
+\end{minipage}
+
+Przykład dla $W = 4096$ i $S = 1024$: okno 0 to bajty 0--4095, a okno 1 to bajty
+1024--5119. Program odejmuje bajty 0--1023 i dodaje bajty 4096--5119. Pozostałe
+3072 bajty nie są czytane drugi raz.
+
+Ostatnią z ważniejszych rzeczy jest wykrywanie zmian przekraczających próg. Pętla
+porównuje tylko pełne okna i w przypadku przekroczenia progu dodaje wpis do
+\texttt{std::vector<Change>}.
+
+% ---------------------------------------------------------------------
+\clearpage
+\subsection{Wersja OpenMP}\label{sec:omp}
+
+Język: C++17, kompilator g++ 11.4, flagi \texttt{-std=c++17 -O2 -Wall -Wextra -fopenmp}.
+
+Wersja OpenMP (\texttt{omp/main.cpp}) różni się od wersji referencyjnej tylko etapem
+obliczeń. Odczyt pliku, liczba okien, okno niepełne, wykrywanie zmian, zapis CSV
+i pomiar czasu działają tak samo. Używają tych samych funkcji
+z \texttt{common/entropy\_common.hpp}. Najważniejsze decyzje zawiera
+\cref{tab:decyzje-omp}, a działanie programu \cref{fig:schemat-omp}.
+
+\begin{table}[H]
+  \centering\small
+  \caption{Najważniejsze decyzje -- wersja OpenMP}\label{tab:decyzje-omp}
+  \begin{tabularx}{\linewidth}{@{}P{5.2cm}L@{}}
+    \toprule
+    Decyzja & Powód \\
+    \midrule
+    W trybie przyrostowym ręczny podział zamiast \texttt{parallel for} & Wątek musi
+      przechodzić przez swoje okna kolejno i przenosić histogram między nimi. Ręczny
+      podział daje gwarancję ciągłego zakresu i pozwala użyć bez zmian funkcji
+      \texttt{compute\_range}. \\
+    \addlinespace
+    Użycie \texttt{schedule(static)} & Wszystkie pełne okna mają tę samą długość $W$,
+      więc wymagają tyle samo pracy. Równy podział z góry wystarcza, a
+      \texttt{dynamic} pewnie dodałby tylko koszt rozdzielania zadań w czasie pracy. \\
+    \addlinespace
+    Wynik zapisywany pod numerem okna (\texttt{entropies[k]}) & Brak zapisu do wspólnych
+      miejsc i niezależność wyniku od kolejności pracy wątków. \\
+    \addlinespace
+    Kod wspólny z wersją referencyjną & Te same funkcje dają identyczne wyniki, a różnica
+      między wersjami to tylko kilka linii, łatwych do porównania. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \node[box] (A) {\texttt{parse\_args} + \texttt{-{}-threads}\\\texttt{omp\_set\_num\_threads}};
+    \node[box, below=of A] (B) {\texttt{read\_file}\\(sekwencyjnie)};
+    \node[box, below=of B] (C) {\texttt{full\_count} $\to F$};
+    \node[dec, below=of C] (D) {\texttt{-{}-mode}};
+    \node[box=56mm, minimum height=15mm, below=7mm of D, xshift=-32mm] (E1)
+      {\texttt{\#pragma omp parallel for}\\\texttt{schedule(static)}\\okna rozdzielone między wątki};
+    \node[box=56mm, minimum height=15mm, below=7mm of D, xshift=32mm] (E2)
+      {\texttt{\#pragma omp parallel}\\każdy wątek: ciągły zakres okien\\\texttt{compute\_range(first, end)}};
+    \coordinate (Em) at (E1.south -| D);
+    \node[box, below=9mm of Em] (F) {koniec regionu równoległego\\(niejawna bariera)};
+    \node[box, below=of F] (G) {okno niepełne\\(sekwencyjnie)};
+    \node[box, below=of G] (H) {\texttt{detect\_changes}, \texttt{write\_results}, \texttt{write\_times}\\(sekwencyjnie)};
+
+    \draw[arr] (A) -- (B);
+    \draw[arr] (B) -- (C);
+    \draw[arr] (C) -- (D);
+    \draw[arr] (D.west) -| node[lbl, pos=0.3] {full} (E1.north);
+    \draw[arr] (D.east) -| node[lbl, pos=0.3] {incremental} (E2.north);
+    \coordinate (J1) at ($(F.north)+(0,4mm)$);
+    \draw[ln] (E1.south) |- (J1);
+    \draw[ln] (E2.south) |- (J1);
+    \draw[arr] (J1) -- (F.north);
+    \draw[arr] (F) -- (G);
+    \draw[arr] (G) -- (H);
+  \end{tikzpicture}
+  \caption{Działanie wersji OpenMP}\label{fig:schemat-omp}
+\end{figure}
+
+\clearpage
+W tej wersji występuje dodatkowy parametr \opt{threads}. Gdy go nie podamy, liczbę
+wątków ustala OpenMP, zwykle według zmiennej \texttt{OMP\_NUM\_THREADS} albo liczby
+rdzeni. Etap obliczeń w obu trybach pokazuje \cref{lst:omp}.
+
+W przypadku trybu pełnego (bez przyrostowej aktualizacji histogramu) pętla po oknach
+jest taka sama jak wewnątrz \texttt{compute\_range}. OpenMP dzieli zakres
+$0, \ldots, F - 1$ na mniej więcej równe, ciągłe części, po jednej na wątek. Przy
+4 wątkach i $F = 1000$ oknach wątek 0 liczy okna 0--249, wątek 1 okna 250--499 itd.
+Wątki nie potrzebują synchronizacji podczas liczenia, bo każdy wątek zapisuje wynik do
+osobnej komórki \texttt{entropies[k]}, każdy wątek ma swój histogram, a dane wejściowe
+z pliku są tylko czytane.
+
+Natomiast przy przyrostowej aktualizacji histogramu histogram okna $k$ powstaje
+z histogramu okna $k - 1$. Wątek musi więc liczyć okna po kolei w ciągłym zakresie
+i przez cały czas trzymać jeden histogram. Dlatego program sam dzieli okna i wywołuje
+dla każdego wątku tę samą funkcję \texttt{compute\_range}, której używa wersja
+referencyjna. Wątek $t$ spośród $T$ wątków liczy okna
+$[\lfloor F t / T \rfloor,\ \lfloor F (t+1) / T \rfloor)$, więc każde okno jest liczone
+dokładnie raz. Przykład dla $F = 10$ i 3 wątków zawiera \cref{tab:omp-podzial}.
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=C++, caption={Etap obliczeń w \texttt{omp/main.cpp}}, label={lst:omp}]
+std::vector<double> entropies(full_windows);
+if (!p.incremental) {
+    #pragma omp parallel for schedule(static)
+    for (uint64_t k = 0; k < full_windows; k++)
+        entropies[k] = entropy_of(data.data(), k * p.step, p.window);
+} else {
+    // Tryb przyrostowy: każdy wątek dostaje ciągły zakres okien [first, end).
+    #pragma omp parallel
+    {
+        uint64_t t = omp_get_thread_num(), threads = omp_get_num_threads();
+        uint64_t first = full_windows * t / threads;
+        uint64_t end = full_windows * (t + 1) / threads;
+        compute_range(data.data(), first, end, p.window, p.step, true, entropies.data());
+    }
+}
+\end{lstlisting}
+\end{minipage}
+
+\begin{table}[H]
+  \centering
+  \caption{Podział okien między wątki w trybie przyrostowym ($F = 10$, 3 wątki)}\label{tab:omp-podzial}
+  \begin{tabular}{cccl}
+    \toprule
+    Wątek & \texttt{first} & \texttt{end} & Okna \\
+    \midrule
+    0 & 0 & 3 & 0, 1, 2 \\
+    1 & 3 & 6 & 3, 4, 5 \\
+    2 & 6 & 10 & 6, 7, 8, 9 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+W \texttt{compute\_range} pierwsze okno zakresu jest liczone od zera, a kolejne
+przyrostowo (opis w~\ref{sec:ref}). Każdy wątek ma własny histogram jako zmienną
+lokalną funkcji.
+
+% ---------------------------------------------------------------------
+\clearpage
+\subsection{Wersja MPI}\label{sec:mpi}
+
+Język: C++17, kompilator g++ 11.4 przez \texttt{mpicxx}, biblioteka Open MPI 4.1.2,
+flagi \texttt{-std=c++17 -O2 -Wall -Wextra}.
+
+Wersja MPI (\texttt{mpi/main.cpp}) korzysta z tych samych funkcji
+z \texttt{common/entropy\_common.hpp} co wersje referencyjna i OpenMP:
+\texttt{parse\_args}, \texttt{full\_count}, \texttt{has\_partial},
+\texttt{compute\_range}, \texttt{entropy\_of}, \texttt{detect\_changes},
+\texttt{write\_results} i \texttt{write\_times}. Nowe są tylko podział pracy między
+procesy, dostarczenie danych i zebranie wyników. Najważniejsze decyzje zawiera
+\cref{tab:decyzje-mpi}.
+
+\begin{table}[H]
+  \centering\small
+  \caption{Najważniejsze decyzje -- wersja MPI}\label{tab:decyzje-mpi}
+  \begin{tabularx}{\linewidth}{@{}P{5.2cm}L@{}}
+    \toprule
+    Decyzja & Powód \\
+    \midrule
+    Proces $r$ liczy ciągły zakres pełnych okien $[F r / P,\ F (r+1) / P)$ & Zakresy
+      różnią się najwyżej o jedno okno, więc praca jest równa. Ciągły zakres pozwala
+      użyć bez zmian funkcji \texttt{compute\_range}, także w trybie przyrostowym. \\
+    \addlinespace
+    Proces dostaje bajty $[\mathit{first} \cdot S,\ (\mathit{end} - 1) \cdot S + W)$ &
+      To jego okna razem z zakładką $W - S$ bajtów wspólną z następnym procesem. Każde
+      okno liczy dokładnie jeden proces, więc na granicach fragmentów nie ma podwójnych
+      wyników. \\
+    \addlinespace
+    Okno niepełne liczy ostatni proces & Jego fragment i tak kończy się blisko końca
+      pliku; wystarczy go przedłużyć do bajtu $N$. \\
+    \addlinespace
+    Dwa sposoby dostarczenia danych: \opt{dist}~\texttt{read} i \opt{dist}~\texttt{send}
+      & Wytyczne każą wybrać i zmierzyć. \texttt{read}: każdy proces czyta swój fragment
+      przez \texttt{MPI\_File\_read\_at}, więc nikt nie czyta całego pliku.
+      \texttt{send}: proces 0 czyta cały plik i wysyła fragmenty. \\
+    \addlinespace
+    W trybie \texttt{send} \texttt{MPI\_Send} zamiast \texttt{MPI\_Scatterv} &
+      Fragmenty sąsiednich procesów nakładają się o zakładkę, a standard MPI nie
+      pozwala, by \texttt{MPI\_Scatterv} czytał ten sam bajt bufora dwa razy. Wysyłanie
+      punkt-punkt nie ma tego ograniczenia. \\
+    \addlinespace
+    Zebranie wyników przez \texttt{MPI\_Gatherv} & Proces $r$ wysyła swoje entropie,
+      a przesunięcie w tablicy wyników to numer jego pierwszego okna, więc każda wartość
+      trafia pod globalny numer okna. \\
+    \addlinespace
+    Pomiar czasu \texttt{MPI\_Wtime} między barierami (\texttt{MPI\_Barrier}) & Czas
+      etapu na procesie 0 obejmuje wtedy najwolniejszy proces. Bariera kosztuje
+      mikrosekundy, więc nie zmienia wyników. \\
+    \addlinespace
+    Dane przesyłane porcjami po 1~GiB & Liczba elementów w funkcjach MPI jest typu
+      \texttt{int}, więc jedna operacja przesyła mniej niż 2~GiB. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\clearpage
+Działanie programu pokazuje \cref{fig:schemat-mpi}.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \node[box] (A) {\texttt{MPI\_Init}, \texttt{parse\_args}\\(każdy proces)};
+    \node[dec, below=of A] (B) {\texttt{-{}-dist}};
+    \node[box=64mm, minimum height=15mm, below=7mm of B, xshift=-35mm] (C1)
+      {\texttt{MPI\_File\_open}, \texttt{MPI\_File\_get\_size}\\każdy proces czyta swój fragment\\\texttt{MPI\_File\_read\_at}};
+    \node[box=64mm, minimum height=15mm, below=7mm of B, xshift=35mm] (C2)
+      {proces 0 czyta cały plik\\\texttt{MPI\_Bcast(N)}\\\texttt{MPI\_Send} fragmentów do procesów $1 \ldots P{-}1$};
+    \coordinate (Cm) at (C2.south -| B);
+    \node[box=72mm, below=9mm of Cm] (D) {\texttt{compute\_range} na lokalnym fragmencie\\ostatni proces: także okno niepełne};
+    \node[box=72mm, below=of D] (E) {\texttt{MPI\_Gatherv} $\to$ proces 0\\\texttt{entropies[k]} pod globalnym numerem okna};
+    \node[box=72mm, below=of E] (F) {proces 0: \texttt{detect\_changes}, \texttt{write\_results}, \texttt{write\_times}};
+    \node[box, below=of F] (G) {\texttt{MPI\_Finalize}};
+
+    \draw[arr] (A) -- (B);
+    \draw[arr] (B.west) -| node[lbl, pos=0.3] {read} (C1.north);
+    \draw[arr] (B.east) -| node[lbl, pos=0.3] {send} (C2.north);
+    \coordinate (J1) at ($(D.north)+(0,4mm)$);
+    \draw[ln] (C1.south) |- (J1);
+    \draw[ln] (C2.south) |- (J1);
+    \draw[arr] (J1) -- (D.north);
+    \draw[arr] (D) -- (E);
+    \draw[arr] (E) -- (F);
+    \draw[arr] (F) -- (G);
+  \end{tikzpicture}
+  \caption{Działanie wersji MPI}\label{fig:schemat-mpi}
+\end{figure}
+
+Przykład podziału dla $F = 10$ okien, $P = 3$ procesów, $W = 4096$ i $S = 1024$
+(zakładka 3072~B) zawiera \cref{tab:mpi-podzial}.
+
+\begin{table}[H]
+  \centering
+  \caption{Podział okien i bajtów między procesy MPI ($F = 10$, $P = 3$, $W = 4096$, $S = 1024$)}\label{tab:mpi-podzial}
+  \begin{tabular}{cll}
+    \toprule
+    Proces & Okna & Bajty fragmentu \\
+    \midrule
+    0 & 0, 1, 2 & 0--6143 \\
+    1 & 3, 4, 5 & 3072--9215 \\
+    2 & 6, 7, 8, 9 (+ okno niepełne) & 6144 -- koniec pliku \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+W lokalnym buforze okno $k$ zaczyna się w bajcie $(k - \mathit{first}) \cdot S$, więc
+funkcja \texttt{compute\_range} dostaje lokalne numery okien od 0, a wynik trafia do
+lokalnej tablicy. Globalną pozycję okna ($k \cdot S$) odtwarza proces 0 przy zapisie,
+bo \texttt{MPI\_Gatherv} układa wyniki pod globalnymi numerami okien.
+
+Gdy procesów jest więcej niż okien, część procesów dostaje pusty zakres i wysyła zero
+wyników. Program działa wtedy poprawnie, co sprawdzają testy
+(rozdział~\ref{sec:testy}).
+
+W pliku \texttt{czasy.csv} dochodzą dwa etapy: \texttt{rozeslanie} (w trybie
+\texttt{read} prawie 0, bo dane czyta każdy proces sam w etapie \texttt{odczyt})
+i \texttt{zebranie} (\texttt{MPI\_Gatherv}). Wszystkie pomiary MPI w tym sprawozdaniu
+wykonano na jednym komputerze, więc są to pomiary lokalne, a nie pomiar skalowalności
+klastra.
+
+% ---------------------------------------------------------------------
+\clearpage
+\subsection{Wersja CUDA}\label{sec:cuda}
+
+Technologia i język: CUDA 12.6, C++17, kompilator \texttt{nvcc} z g++ 11.4 jako
+kompilatorem hosta, flagi \texttt{-std=c++17 -O2 -arch=sm\_61} (GTX 1080). Bez
+\texttt{-{}-use\_fast\_math}, żeby \texttt{log2} i dzielenie były liczone w pełnej
+precyzji \texttt{double}.
+
+Wersja CUDA (\texttt{gpu/main.cu}) korzysta z funkcji hosta
+z \texttt{common/entropy\_common.hpp}: \texttt{parse\_args}, \texttt{full\_count},
+\texttt{has\_partial}, \texttt{detect\_changes}, \texttt{write\_results}
+i \texttt{write\_times}. Histogramy i entropię liczą dwa kernele. Najważniejsze decyzje
+zawiera \cref{tab:decyzje-cuda}.
+
+\begin{table}[H]
+  \centering\small
+  \caption{Najważniejsze decyzje -- wersja CUDA}\label{tab:decyzje-cuda}
+  \begin{tabularx}{\linewidth}{@{}P{5.6cm}L@{}}
+    \toprule
+    Decyzja & Powód \\
+    \midrule
+    Jeden blok wątków liczy jedno okno; przy dużej liczbie okien blok liczy kolejne co
+      \texttt{gridDim.x} & Okno ma zwykle kilka tysięcy bajtów, czyli tyle pracy, ile
+      dobrze rozkłada się na blok. Histogram jednego okna mieści się w pamięci
+      współdzielonej bloku. \\
+    \addlinespace
+    Histogram 256 liczników \texttt{unsigned int} w pamięci współdzielonej, zliczany
+      \texttt{atomicAdd} & Wiele wątków bloku dopisuje bajty do tego samego histogramu,
+      więc potrzebne są operacje atomowe. W pamięci współdzielonej są dużo tańsze niż
+      w globalnej. \\
+    \addlinespace
+    Entropia w \texttt{double}: każdy wątek liczy składniki swoich koszyków, potem
+      redukcja drzewiasta w bloku & Zgodnie z propozycją z README. Kolejność dodawania
+      różni się od wersji referencyjnej, więc wynik może różnić się na ostatnich bitach
+      (podrozdział~\ref{sec:wyniki-testow}). \\
+    \addlinespace
+    Plik czytany do pamięci przypiętej (\texttt{cudaMallocHost}) i kopiowany na GPU raz;
+      z GPU wraca tylko tablica entropii & Kopiowanie z pamięci przypiętej jest
+      szybsze, a ilość przesyłanych danych najmniejsza z możliwych. \\
+    \addlinespace
+    Tryb przyrostowy: tyle bloków, ile GPU uruchamia naraz
+      (\texttt{cudaOccupancy\allowbreak MaxActive\allowbreak Blocks\allowbreak
+      PerMultiprocessor} $\times$ liczba multiprocesorów), każdy z ciągłym zakresem okien
+      & Każdy zakres zaczyna się od histogramu liczonego od zera, więc zakresów nie
+      powinno być więcej, niż trzeba do zajęcia całego GPU. \\
+    \addlinespace
+    Kontekst CUDA tworzony przed pomiarem czasu (\texttt{cudaFree(0)}) & To jednorazowy
+      koszt startu programu, niezależny od pliku. \\
+    \addlinespace
+    Parametr \opt{block} (potęga 2, 32--1024, domyślnie 256) & Redukcja drzewiasta
+      wymaga potęgi 2. Wpływ rozmiaru bloku mierzymy w podrozdziale~\ref{sec:wyniki-cuda}. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\clearpage
+Działanie programu pokazuje \cref{fig:schemat-cuda}.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \node[box] (A) {\texttt{parse\_args} + \texttt{-{}-block}\\\texttt{cudaFree(0)}: kontekst CUDA};
+    \node[box, below=of A] (B) {odczyt pliku do pamięci przypiętej};
+    \node[box, below=of B] (C) {\texttt{cudaMemcpy} na GPU (\texttt{transfer\_na\_gpu})};
+    \node[dec, below=of C] (D) {\texttt{-{}-mode}};
+    \node[box=58mm, minimum height=15mm, below=7mm of D, xshift=-33mm] (E1)
+      {\texttt{full\_kernel}: blok = okno\\\texttt{atomicAdd} w pamięci współdzielonej\\redukcja entropii w bloku};
+    \node[box=58mm, minimum height=15mm, below=7mm of D, xshift=33mm] (E2)
+      {\texttt{incremental\_kernel}:\\blok = ciągły zakres okien\\\texttt{atomicSub} / \texttt{atomicAdd} dla $S$ bajtów};
+    \coordinate (Em) at (E1.south -| D);
+    \node[box, below=9mm of Em] (F) {\texttt{full\_kernel} dla okna niepełnego (1 blok)};
+    \node[box, below=of F] (G) {\texttt{cudaMemcpy} tablicy entropii (\texttt{transfer\_z\_gpu})\\\texttt{cudaEventSynchronize}};
+    \node[box, below=of G] (H) {\texttt{detect\_changes}, \texttt{write\_results}, \texttt{write\_times}\\(CPU)};
+
+    \draw[arr] (A) -- (B);
+    \draw[arr] (B) -- (C);
+    \draw[arr] (C) -- (D);
+    \draw[arr] (D.west) -| node[lbl, pos=0.3] {full} (E1.north);
+    \draw[arr] (D.east) -| node[lbl, pos=0.3] {incremental} (E2.north);
+    \coordinate (J1) at ($(F.north)+(0,4mm)$);
+    \draw[ln] (E1.south) |- (J1);
+    \draw[ln] (E2.south) |- (J1);
+    \draw[arr] (J1) -- (F.north);
+    \draw[arr] (F) -- (G);
+    \draw[arr] (G) -- (H);
+  \end{tikzpicture}
+  \caption{Działanie wersji CUDA}\label{fig:schemat-cuda}
+\end{figure}
+
+Wpływ zawartości pliku na operacje atomowe: w pliku losowym wątki bloku trafiają
+w różne liczniki, więc \texttt{atomicAdd} rzadko na siebie czekają. W pliku
+\texttt{wzorzec16.bin} kolejne wątki trafiają w 16 liczników, a w \texttt{stale.bin}
+wszystkie wątki zwiększają ten sam licznik, więc operacje atomowe wykonują się po kolei.
+Ten wpływ mierzymy w podrozdziale~\ref{sec:wyniki-cuda}.
+
+W pliku \texttt{czasy.csv} dochodzą etapy \texttt{transfer\_na\_gpu}
+i \texttt{transfer\_z\_gpu}, mierzone zdarzeniami CUDA (\texttt{cudaEvent}). Etap
+\texttt{obliczenia} obejmuje tylko kernele. Przed odczytem czasów program czeka na
+zakończenie pracy GPU (\texttt{cudaEventSynchronize}).
+
+% =====================================================================
+\clearpage
+\section{Testy poprawności}\label{sec:testy}
+
+Przed pomiarami czasu każda wersja musi dać ten sam wynik co wersja referencyjna.
+
+\subsection{Pliki testowe}\label{sec:pliki}
+
+Generator zapisuje użyte ziarno losowania, aby pliki dało się odtworzyć. Pliki testowe
+zawiera \cref{tab:pliki}.
+
+\begin{table}[H]
+  \centering
+  \caption{Pliki testowe}\label{tab:pliki}
+  \begin{tabularx}{\linewidth}{@{}lP{6.2cm}L@{}}
+    \toprule
+    Plik & Zawartość & Oczekiwany wynik \\
+    \midrule
+    \texttt{stale.bin} & same zera & $H = 0$ \\
+    \texttt{wzorzec16.bin} & bajty 0--15 powtarzane po kolei & $H = 4$ \\
+    \texttt{losowy.bin} & losowe bajty & $H$ blisko 8 \\
+    \texttt{segmenty.bin} & sklejone: tekst, zera, losowe bajty & zmiany w znanych miejscach \\
+    \texttt{pusty.bin} & 0 bajtów & brak okien \\
+    \texttt{nierowny.bin} & \num{66536} losowych bajtów & ostatnie okno niepełne \\
+    \texttt{lorem\_ipsum.txt} & tekst lorem ipsum zakodowany w UTF-8 & taki sam dla wszystkich wersji \\
+    \texttt{only\_text.pdf} & realny dokument PDF & taki sam dla wszystkich wersji \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Sposób porównania}\label{sec:porownanie}
+
+Porównanie wykonuje skrypt \texttt{tools/check.py}. Wzorcem jest wersja referencyjna
+w trybie \texttt{full}. Każdy plik z~\ref{sec:pliki} sprawdzamy dla par $(W, S)$:
+(4096, 4096), (4096, 1024), (1000, 300), (\num{65536}, \num{65536}) -- jedno pełne
+okno -- i (\num{100000}, \num{100000}) -- plik krótszy od okna. Każdą wersję
+uruchamiamy w trybach \texttt{full} i \texttt{incremental}: OpenMP dla 1, 2, 3 i 8
+wątków, MPI dla 1, 3 i 8 procesów w obu trybach \opt{dist} (8 procesów to więcej
+procesów niż okien), CUDA dla bloków 32, 256 i 1024.
+\begin{itemize}
+  \item Entropia porównywana okno po oknie, z tolerancją \num{1e-9}; numery okien,
+    początki, długości i znaczniki niepełnych okien muszą być identyczne.
+  \item Listy zmian muszą być takie same.
+  \item Tryb przyrostowy musi dać ten sam wynik co liczenie od zera.
+  \item Okna na granicach fragmentów MPI liczone dokładnie raz (liczba okien i ich
+    pozycje zgodne z referencją).
+  \item Wartości oczekiwane: $H = 0$ dla \texttt{stale.bin}, $H = 4$ dla
+    \texttt{wzorzec16.bin} (gdy $W$ jest wielokrotnością 16), $H > \num{7.9}$ dla
+    \texttt{losowy.bin} przy $W \geq 4096$.
+  \item Kody wyjścia: 1 dla błędnych parametrów, 2 dla brakującego pliku.
+\end{itemize}
+
+\clearpage
+\subsection{Wyniki testów i różnice między wersjami}\label{sec:wyniki-testow}
+
+Wynik \texttt{tools/check.py} zawiera \cref{tab:testy} (surowe wyniki:
+\texttt{results/testy/podsumowanie.csv}). Każde uruchomienie to jeden plik, jedna para
+$(W, S)$, jeden tryb i jedna konfiguracja wersji. Wszystkie wersje przeszły wszystkie
+testy, łącznie z wartościami oczekiwanymi i kodami wyjścia.
+
+\begin{table}[H]
+  \centering\small
+  \caption{Wyniki testów poprawności względem wersji referencyjnej}\label{tab:testy}
+  \begin{tabularx}{\linewidth}{@{}P{4.4cm}C{1.9cm}C{1.1cm}C{2.1cm}L@{}}
+    \toprule
+    Wersja & Uruchomienia & Wynik & Największe $|\Delta H|$ & Różnice względem referencji \\
+    \midrule
+    Referencyjna -- tryb przyrostowy & 40 & OK & 0 & brak, wynik identyczny bit w bit \\
+    \addlinespace
+    OpenMP (1, 2, 3, 8 wątków), oba tryby & 320 & OK & 0 & brak, te same funkcje co
+      referencja \\
+    \addlinespace
+    MPI (1, 3, 8 procesów, \opt{dist} \texttt{read} i \texttt{send}), oba tryby & 480 &
+      OK & 0 & brak, te same funkcje co referencja \\
+    \addlinespace
+    CUDA (bloki 32, 256, 1024), oba tryby & 240 & OK & \num{1e-12} & inna kolejność
+      sumowania (redukcja drzewiasta) i \texttt{log2} z biblioteki CUDA \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Różnica w wersji CUDA jest na ostatniej z 12 cyfr po przecinku zapisanych
+w \texttt{entropia.csv}, czyli dużo poniżej tolerancji \num{1e-9}. Listy zmian
+(\texttt{zmiany.csv}) są identyczne we wszystkich wersjach. Testy z 8 procesami MPI
+obejmują przypadki, w których procesów jest więcej niż okien ($W = \num{65536}$
+i $W = \num{100000}$ dla plików 64~KiB), więc część procesów nie dostaje żadnego okna.
+
+% =====================================================================
+\clearpage
+\section{Metodyka pomiarów}\label{sec:metodyka}
+
+\subsection{Sprzęt i oprogramowanie}\label{sec:sprzet}
+
+Wszystkie pomiary wykonano na jednym komputerze (1 węzeł), opisanym
+w~tabeli~\ref{tab:sprzet}. Pełny opis środowiska (\texttt{lscpu}, \texttt{free},
+\texttt{nvidia-smi}, wersje narzędzi) zapisuje \texttt{tools/bench.py}
+w \texttt{results/system.txt}.
+
+\begin{table}[H]
+  \centering\small
+  \caption{Sprzęt i oprogramowanie}\label{tab:sprzet}
+  \begin{tabularx}{\linewidth}{@{}P{5.6cm}L@{}}
+    \toprule
+    Element & Wartość \\
+    \midrule
+    Procesor (model, rdzenie, wątki) & Intel Core i5-8400, \num{2.8}~GHz, 6 rdzeni, 6 wątków \\
+    Pamięć RAM & 16~GB, z czego \num{7.7}~GiB dostępne dla WSL2 \\
+    Karta graficzna & NVIDIA GeForce GTX 1080, 8~GB, Pascal (\texttt{sm\_61}),
+      sterownik 560.94 \\
+    System operacyjny & Windows 11 Home, Ubuntu 22.04.5 LTS w WSL2 (jądro
+      6.18.58.1-microsoft-standard-WSL2) \\
+    Kompilatory i wersje & g++ 11.4.0, nvcc 12.6.85 \\
+    Biblioteka MPI, CUDA -- wersje & Open MPI 4.1.2, CUDA Toolkit 12.6 \\
+    Skrypty & Python 3.10.12, matplotlib 3.5.1 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Sposób pomiaru}\label{sec:pomiar}
+
+\begin{itemize}
+  \item Osobno czas obliczeń (histogramy i entropia) i czas całości (z odczytem pliku,
+    transferami, komunikacją i zapisem).
+  \item Jedno uruchomienie na rozgrzewkę, potem 7 pomiarów; podajemy medianę i rozrzut
+    (min--max). Pomiarów jest więcej niż wymagane minimum 5, bo w WSL2 pojedyncze
+    uruchomienia potrafiły trwać kilka razy dłużej niż typowe.
+  \item Na GPU czasy etapów mierzą zdarzenia CUDA, a przed ich odczytem program czeka
+    na koniec pracy GPU (\texttt{cudaEventSynchronize}).
+  \item W MPI etapy mierzy \texttt{MPI\_Wtime} na procesie 0 między barierami, więc czas
+    etapu obejmuje najwolniejszy proces.
+  \item Pliki wejściowe leżą na dysku Linuksa w WSL2 (nie w \texttt{/mnt/c}). Rozgrzewka
+    wczytuje plik do pamięci podręcznej systemu, więc etap \texttt{odczyt} mierzy
+    głównie kopiowanie z pamięci podręcznej, a nie odczyt z dysku.
+  \item Pomiary wykonuje \texttt{tools/bench.py}; surowe czasy etapów każdego
+    uruchomienia są w \texttt{results/pomiary.csv}, a mediany i rozrzut
+    w \texttt{results/tabele/mediany.csv}. Wykresy i tabele tworzy
+    \texttt{tools/plots.py}.
+\end{itemize}
+
+\clearpage
+\subsection{Plan eksperymentów}\label{sec:plan}
+
+Plan eksperymentów zawiera \cref{tab:plan}. Domyślnie $W = S = 4096$~B, próg
+\num{1.0}, tryb \texttt{full}. Wersje równoległe w eksperymencie przyrostowym: OpenMP
+6 wątków, MPI 6 procesów (\opt{dist} \texttt{read}), CUDA blok 256.
+
+\begin{table}[H]
+  \centering\small
+  \caption{Plan eksperymentów}\label{tab:plan}
+  \begin{tabularx}{\linewidth}{@{}P{2.2cm}P{5.2cm}L@{}}
+    \toprule
+    Eksperyment & Co zmieniamy & Wartości \\
+    \midrule
+    skalowanie & liczba wątków OpenMP lub procesów MPI (oba tryby \opt{dist}) & 1, 2, 4, 6
+      (procesor ma 6 rdzeni) \\
+    \addlinespace
+    skalowanie & rozmiar pliku losowego & 100~MiB, 500~MiB, 1~GiB \\
+    \addlinespace
+    gpu & rozmiar bloku GPU & 32, 64, 128, 256, 512, 1024 \\
+    \addlinespace
+    gpu & zawartość pliku & same zera (\texttt{stale}), 16 wartości (\texttt{wzorzec16}),
+      losowe bajty; każdy w rozmiarach jak wyżej \\
+    \addlinespace
+    przyrostowy & krok przy oknie 4096~B, tryb \texttt{full} i \texttt{incremental},
+      plik 100~MiB & 4096, 1024, 256, 64 \\
+    \addlinespace
+    dokładność & okno i krok dla \texttt{segmenty.bin}, próg \num{1.0} & (4096, 4096),
+      (4096, 1024), (1024, 1024), (1024, 256), (256, 64) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Miary}\label{sec:miary}
+
+Przyspieszenie i efektywność dla OpenMP i MPI, przy tym samym pliku i tej samej metodzie:
+\begin{equation}\label{eq:przyspieszenie}
+  S(p) = \frac{T(1)}{T(p)}, \qquad E(p) = \frac{S(p)}{p},
+\end{equation}
+gdzie $T(1)$ to czas tej samej wersji uruchomionej z 1 wątkiem lub 1 procesem.
+\begin{itemize}
+  \item Przepustowość w GiB/s: rozmiar pliku podzielony przez czas obliczeń albo czas
+    całości.
+  \item Udział transferów i komunikacji w czasie całości.
+  \item Błąd entropii: największa różnica względem wartości oczekiwanej z tabeli
+    generatora.
+  \item Dokładność wskazania znanych granic w \texttt{segmenty.bin}: odległość
+    w bajtach do najbliższej wykrytej zmiany, granice pominięte (żadnej zmiany bliżej
+    niż $W$) i fałszywe zmiany (dalej niż $W$ od każdej granicy).
+\end{itemize}
+
+Uwagi z wymagań: liczby wątków GPU nie używamy we wzorze na efektywność; przyspieszenie
+GPU podajemy z nazwą wersji odniesienia (wersja referencyjna); wynik MPI z jednego
+komputera oznaczamy jako lokalny.
+
+% =====================================================================
+\clearpage
+\section{Wyniki}\label{sec:wyniki}
+
+Wszystkie liczby to mediany z 7 pomiarów. Tabele z rozrzutem są
+w \texttt{results/tabele}, a wykresy w \texttt{results/wykresy}.
+
+\subsection{Przykładowy wynik programu}\label{sec:wyniki-przyklad}
+
+\Cref{fig:segmenty} pokazuje entropię kolejnych okien pliku \texttt{segmenty.bin}
+(tekst, zera, losowe bajty, tekst) z prawdziwymi granicami (linie przerywane)
+i wykrytymi zmianami. Dokładność lokalizacji granic \num{10000}, \num{25000}
+i \num{45000} zawiera \cref{tab:dokladnosc} (\texttt{results/tabele/dokladnosc.csv}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.78\linewidth]{entropia_segmenty.png}
+  \caption{Entropia kolejnych okien pliku \texttt{segmenty.bin} z prawdziwymi granicami
+    i wykrytymi zmianami}\label{fig:segmenty}
+\end{figure}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Dokładność lokalizacji granic w \texttt{segmenty.bin} (próg \num{1.0})}\label{tab:dokladnosc}
+  \begin{tabularx}{\linewidth}{@{}C{1cm}C{1cm}C{1.8cm}C{2cm}C{1.8cm}>{\centering\arraybackslash}X@{}}
+    \toprule
+    $W$ & $S$ & Wykryte zmiany & Pominięte granice & Fałszywe zmiany &
+      Odległość od granic \num{10000} / \num{25000} / \num{45000} [B] \\
+    \midrule
+    4096 & 4096 & 4 & 0 & 0 & 1808 / 424 / 56 \\
+    4096 & 1024 & 8 & 0 & 0 & 240 / 424 / 56 \\
+    1024 & 1024 & 4 & 0 & 0 & 240 / 424 / 56 \\
+    1024 & 256 & 7 & 0 & 0 & 16 / 168 / 56 \\
+    256 & 64 & 5 & 1 & 0 & 16 / 40 / pominięta \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\clearpage
+Przy ustawieniach domyślnych program znajduje wszystkie trzy granice, a największa
+odległość (1808~B) jest mniejsza od długości okna. Granica \num{10000} daje dwie zmiany
+(8192 i \num{12288}), bo okno 8192--\num{12287} zawiera częściowo tekst (1808~B),
+a częściowo zera (2288~B) i jego entropia leży między nimi. Mniejszy krok poprawia
+dokładność do 16--168~B, ale przy nachodzących oknach jedna granica daje kilka zmian
+w sąsiednich pozycjach. Przy $W = 256$ i $S = 64$ granica losowe$\to$tekst zostaje
+pominięta: entropia spada stopniowo przez 4 okna, a każdy pojedynczy skok jest mniejszy
+od progu \num{1.0} (zgodnie z uwagą z~\ref{sec:zmiany}).
+
+Błąd entropii względem wartości oczekiwanych z tabeli generatora: \texttt{stale.bin} --
+0 we wszystkich wersjach, \texttt{wzorzec16.bin} -- 0 ($H = 4$ dokładnie do 12 cyfr),
+\texttt{losowy.bin} -- entropia okien 4096~B od \num{7.947} do \num{7.962}. Odchylenie
+od 8 nie jest błędem programu, tylko skutkiem skończonej próbki: 4096 losowych bajtów
+nie rozkłada się idealnie równo na 256 wartości.
+
+\clearpage
+\subsection{OpenMP i MPI}\label{sec:wyniki-omp-mpi}
+
+Czas, przyspieszenie i efektywność wersji OpenMP i MPI pokazują
+\cref{fig:skal-czas,fig:skal-przyspieszenie,fig:skal-efektywnosc}, a wyniki dla pliku
+1~GiB zawiera \cref{tab:skalowanie} (pomiary MPI lokalne, 1 węzeł).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{skalowanie_czas.png}
+  \caption{Czas obliczeń i czas całości wersji OpenMP i MPI (mediana, min--max)}\label{fig:skal-czas}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{skalowanie_przyspieszenie.png}
+  \caption{Przyspieszenie $S(p)$ wersji OpenMP i MPI}\label{fig:skal-przyspieszenie}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{skalowanie_efektywnosc.png}
+  \caption{Efektywność $E(p)$ wersji OpenMP i MPI}\label{fig:skal-efektywnosc}
+\end{figure}
+
+\begin{table}[H]
+  \centering\small
+  \setlength{\tabcolsep}{4pt}
+  \caption{Skalowanie dla pliku 1~GiB (MPI: pomiary lokalne, 1 węzeł)}\label{tab:skalowanie}
+  \begin{tabularx}{\linewidth}{@{}Lc*{6}{C{1.45cm}}@{}}
+    \toprule
+    Wersja & $p$ & Obliczenia [s] & $S(p)$ obliczeń & $E(p)$ obliczeń & Całość [s] &
+      $S(p)$ całości & Komunikacja / całość \\
+    \midrule
+    OpenMP & 1 & \num{1.437} & \num{1.00} & \num{1.00} & \num{2.281} & \num{1.00} & -- \\
+    OpenMP & 6 & \num{0.306} & \num{4.70} & \num{0.78} & \num{1.187} & \num{1.92} & -- \\
+    \addlinespace
+    MPI, każdy czyta sam & 1 & \num{1.449} & \num{1.00} & \num{1.00} & \num{2.273} & \num{1.00} & \SI{0.1}{\percent} \\
+    MPI, każdy czyta sam & 6 & \num{0.331} & \num{4.37} & \num{0.73} & \num{0.738} & \num{3.08} & \SI{0.2}{\percent} \\
+    \addlinespace
+    MPI, proces 0 rozsyła & 1 & \num{1.460} & \num{1.00} & \num{1.00} & \num{3.508} & \num{1.00} & \SI{4.9}{\percent} \\
+    MPI, proces 0 rozsyła & 6 & \num{0.324} & \num{4.51} & \num{0.75} & \num{1.824} & \num{1.92} & \SI{15.3}{\percent} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Same obliczenia skalują się prawie liniowo do 4 wątków lub procesów
+($E(4) = \num{0.94}$--\num{1.0} dla 1~GiB) i nieco gorzej przy 6
+($E(6) \approx \num{0.73}$--\num{0.78}), kiedy zajęte są wszystkie rdzenie procesora,
+a obok działa jeszcze system i WSL2. Dla 100~MiB obliczenia trwają kilkadziesiąt
+milisekund i rozrzut pomiarów jest porównywalny z zyskiem, więc przyspieszenie jest
+mniej regularne.
+
+Czas całości skaluje się dużo słabiej. W OpenMP odczyt pliku (\num{0.74}~s dla 1~GiB)
+jest sekwencyjny i przy 6 wątkach stanowi ponad \SI{60}{\percent} czasu całości. MPI
+z odczytem przez każdy proces osobno zrównolegla także odczyt (\num{0.27}~s przy
+6 procesach), dlatego ma najlepszy czas całości ($S = \num{3.08}$). MPI z rozsyłaniem
+przez proces 0 płaci za odczyt całego pliku przez jeden proces (\num{1.05}~s)
+i przesłanie fragmentów (\num{0.27}~s), więc komunikacja to \SI{15}{\percent} czasu
+całości i wersja jest wolniejsza od OpenMP. Zebranie wyników (\texttt{MPI\_Gatherv},
+2~MiB entropii) trwa ok.\ 1--4~ms.
+
+\clearpage
+\subsection{CUDA}\label{sec:wyniki-cuda}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.88\linewidth]{gpu_przepustowosc.png}
+  \caption{Przepustowość obliczeń GPU w zależności od rozmiaru bloku, zawartości
+    i rozmiaru pliku}\label{fig:gpu-przepustowosc}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.56\linewidth]{gpu_etapy.png}
+  \caption{Etapy czasu całości wersji CUDA (plik losowy, blok 256)}\label{fig:gpu-etapy}
+\end{figure}
+
+Plik losowy 1~GiB, blok 256 (\cref{fig:gpu-etapy}): odczyt \num{0.646}~s, transfer na GPU \num{0.091}~s
+(\num{10.9}~GiB/s), obliczenia \num{0.032}~s (\num{30.8}~GiB/s), transfer z GPU
+\num{0.0006}~s, całość \num{1.177}~s. Same obliczenia są 44 razy szybsze niż w wersji
+referencyjnej (\num{1.42}~s), ale całość tylko ok.\ 2 razy, bo dominuje odczyt pliku.
+Transfer na GPU trwa prawie 3 razy dłużej niż obliczenia, więc nawet z danymi już
+w pamięci liczenie na GPU opłaca się tylko wtedy, gdy plik trafia na kartę raz.
+Pozostała część czasu całości (ok.\ \num{0.4}~s dla 1~GiB) to głównie alokacja
+i zwalnianie 1~GiB pamięci przypiętej i pamięci GPU oraz zapis CSV.
+
+Rozmiar bloku (\cref{fig:gpu-przepustowosc}): najlepsze są bloki 64--128 wątków (36--37~GiB/s dla pliku losowego
+1~GiB). Przy oknie 4096~B blok 1024 wątków ma tylko 4 bajty na wątek, więc koszt
+zerowania histogramu, barier i redukcji przeważa, a na multiprocesorze mieszczą się
+tylko 2 takie bloki. Dla 100~MiB przepustowość jest niższa (12--19~GiB/s), bo stały
+koszt uruchomienia kernela i niepełne wykorzystanie GPU mają większy udział.
+
+Wpływ zawartości pliku na operacje atomowe (1~GiB): \texttt{stale.bin}, gdzie wszystkie
+wątki zwiększają ten sam licznik, jest najwolniejszy (16--29~GiB/s, zależnie od bloku),
+ale tylko o \SIrange{2}{21}{\percent} wolniejszy od pliku losowego (19--37~GiB/s).
+Najszybszy jest \texttt{wzorzec16.bin} (24--69~GiB/s). Prawdopodobnie przy 16
+licznikach każdy leży w innym banku pamięci współdzielonej, a w pliku losowym wątki
+warpu trafiają w różne liczniki tego samego banku i czekają na siebie (konflikty
+banków). Konkurencja o jeden licznik okazała się na tym GPU mniej kosztowna, niż
+zakładał opis tematu.
+
+\clearpage
+\subsection{Tryb przyrostowy}\label{sec:wyniki-przyrostowy}
+
+Zysk z trybu przyrostowego pokazuje \cref{fig:przyrostowy}, a \cref{tab:przyrostowy}
+zawiera jego wartości dla pliku losowego 100~MiB i $W = 4096$~B; zysk = czas obliczeń
+\texttt{full} / czas obliczeń \texttt{incremental}
+(\texttt{results/tabele/przyrostowy.csv}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{przyrostowy.png}
+  \caption{Tryb przyrostowy w zależności od kroku $S$ (plik losowy 100~MiB, $W = 4096$~B)}\label{fig:przyrostowy}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \caption{Zysk trybu przyrostowego (czas obliczeń \texttt{full} / \texttt{incremental})}\label{tab:przyrostowy}
+  \begin{tabular}{lcccc}
+    \toprule
+    Wersja & $S = 4096$ & $S = 1024$ & $S = 256$ & $S = 64$ \\
+    \midrule
+    Referencyjna & \num{0.72} & \num{1.30} & \num{1.61} & \num{1.73} \\
+    OpenMP, 6 wątków & \num{0.71} & \num{1.29} & \num{1.41} & \num{2.29} \\
+    MPI, 6 procesów & \num{0.65} & \num{1.43} & \num{1.13} & \num{1.87} \\
+    CUDA, blok 256 & \num{0.93} & \num{1.13} & \num{1.17} & \num{1.15} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Przy $S = W$ tryb przyrostowy jest wolniejszy (zysk \num{0.65}--\num{0.93}), bo dla
+każdego okna odejmuje $S$ bajtów i dodaje $S$ bajtów, czyli dotyka dwa razy więcej
+bajtów niż liczenie od zera. Przy $S = 1024$ i mniejszym tryb przyrostowy jest szybszy,
+ale zysk (\num{1.3}--\num{2.3}) jest dużo mniejszy niż stosunek $W/(2S)$ (2 dla
+$S = 1024$, 32 dla $S = 64$). Przy małym kroku koszt histogramu spada, a koszt entropii
+zostaje: każde okno to nadal 256 koszyków i \texttt{log2} dla każdego niezerowego. Na
+GPU zysk jest mały (ok.\ \num{1.15}), bo tryb przyrostowy liczy okna zakresu po kolei
+i ma tylko $2S$ bajtów pracy na blok na okno, a redukcja entropii z barierami kosztuje
+tyle samo.
+
+\clearpage
+\subsection{Zestawienie wersji}\label{sec:zestawienie}
+
+\Cref{tab:zestawienie} zawiera najlepszy czas całości każdej wersji dla pliku losowego
+1~GiB, $W = S = 4096$~B, tryb \texttt{full} (\texttt{results/tabele/zestawienie.csv}).
+Wszystkie wersje mierzą ten sam zakres operacji: od odczytu pliku do zapisu CSV.
+
+\begin{table}[H]
+  \centering\small
+  \setlength{\tabcolsep}{4pt}
+  \caption{Zestawienie najlepszych wyników (plik losowy 1~GiB, $W = S = 4096$~B, tryb
+    \texttt{full}); przyspieszenie względem wersji referencyjnej}\label{tab:zestawienie}
+  \begin{tabularx}{\linewidth}{@{}P{2.4cm}L*{4}{C{1.35cm}}C{2cm}@{}}
+    \toprule
+    Wersja & Konfiguracja & Czas obliczeń [s] & Czas całości [s] & GiB/s (obliczenia) &
+      GiB/s (całość) & Przyspieszenie obliczeń / całości \\
+    \midrule
+    Referencyjna & 1 wątek & \num{1.422} & \num{2.305} & \num{0.70} & \num{0.43} & \num{1.0} / \num{1.0} \\
+    \addlinespace
+    OpenMP & 6 wątków & \num{0.306} & \num{1.187} & \num{3.27} & \num{0.84} & \num{4.6} / \num{1.9} \\
+    \addlinespace
+    MPI (każdy czyta sam) & 6 procesów, 1 węzeł (lokalnie) & \num{0.331} & \num{0.738} & \num{3.02} & \num{1.35} & \num{4.3} / \num{3.1} \\
+    \addlinespace
+    MPI (proces 0 rozsyła) & 4 procesy, 1 węzeł (lokalnie) & \num{0.362} & \num{1.652} & \num{2.76} & \num{0.61} & \num{3.9} / \num{1.4} \\
+    \addlinespace
+    CUDA & blok 512 & \num{0.038} & \num{1.159} & \num{26.2} & \num{0.86} & \num{37.3} / \num{2.0} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Konfigurację wybrano według najkrótszego czasu całości, dlatego dla CUDA jest to blok
+512, choć najszybsze obliczenia daje blok 64--128 (\ref{sec:wyniki-cuda}); różnice czasu
+całości między blokami mieszczą się w rozrzucie odczytu pliku.
+
+% =====================================================================
+\clearpage
+\section{Wnioski i podsumowanie}\label{sec:wnioski}
+
+\textbf{1. Czy wszystkie wersje dają ten sam wynik co wersja referencyjna?} Tak.
+OpenMP i MPI dają wynik identyczny bit w bit, bo używają tych samych funkcji
+z \texttt{common/entropy\_common.hpp} i tej samej kolejności sumowania. CUDA różni się
+najwyżej o \num{1e-12}, co wynika z innej kolejności sumowania i innej implementacji
+\texttt{log2}. Listy zmian są we wszystkich wersjach identyczne. Tryb przyrostowy daje
+dokładnie ten sam wynik co liczenie od zera, bo histogram zawiera liczby całkowite
+(podrozdział~\ref{sec:wyniki-testow}).
+
+\textbf{2. Ile przyspieszają wersje równoległe, gdy doliczymy odczyt pliku,
+przesyłanie danych i komunikację?} Dużo mniej niż same obliczenia. Dla 1~GiB obliczenia
+przyspieszają \num{4.3}--\num{4.7} razy na 6 rdzeniach (OpenMP i MPI) i 44 razy na GPU,
+a całość tylko \num{1.9}--\num{3.1} razy. Powodem jest odczyt pliku
+(\num{0.7}--\num{0.8}~s, około jednej trzeciej czasu wersji referencyjnej), który
+w wersji referencyjnej, OpenMP i CUDA jest sekwencyjny. Zgodnie z prawem Amdahla
+ogranicza to przyspieszenie całości do około 3. Najlepszy czas całości ma MPI, w którym
+każdy proces czyta swój fragment sam, bo zrównolegla także odczyt. Rozsyłanie danych
+przez proces 0 jest najgorszym wariantem: jeden proces czyta cały plik, a potem wysyła
+1~GiB do pozostałych. Na GPU transfer na kartę (\num{0.09}~s) trwa dłużej niż same
+obliczenia (\num{0.03}~s). Wszystkie wyniki MPI są lokalne (1 węzeł) i nie mówią nic
+o skalowaniu na klastrze.
+
+\textbf{3. Czy zmiany entropii pokazują granice segmentów doklejonych do pliku i jak
+dokładnie?} Tak. Przy domyślnych ustawieniach ($W = S = 4096$~B, próg \num{1.0}) program
+znajduje wszystkie 3 granice w \texttt{segmenty.bin} bez fałszywych zmian, z błędem
+najwyżej 1808~B, czyli mniejszym od długości okna. Mniejszy krok poprawia dokładność do
+kilkudziesięciu bajtów, ale jedna granica daje wtedy kilka sąsiednich zmian. Zbyt małe
+okno i krok przy stałym progu mogą granicę pominąć, bo entropia zmienia się stopniowo
+w kilku małych skokach ($W = 256$, $S = 64$).
+
+\textbf{Kiedy opłaca się tryb przyrostowy.} Tylko gdy krok jest wyraźnie mniejszy od
+okna. Przy $S = W$ tryb przyrostowy jest o \SIrange{7}{35}{\percent} wolniejszy, przy
+$S = W/4$ i mniejszym szybszy o \SIrange{12}{130}{\percent}. Zysk jest ograniczony, bo
+przy małym kroku przeważa koszt liczenia entropii z 256 koszyków dla każdego okna. Na
+GPU zysk jest najmniejszy (ok.\ \SI{15}{\percent}).
+
+\textbf{Ograniczenia projektu.}
+\begin{itemize}
+  \item Pomiary na jednym komputerze z 6 rdzeniami bez hyper-threadingu; MPI tylko
+    lokalnie.
+  \item WSL2 to maszyna wirtualna z \num{7.7}~GiB pamięci. Pomiary mają duży rozrzut,
+    a największe pliki (1~GiB) mogą wypaść z pamięci podręcznej. Raz wymusiło to
+    powtórzenie pomiarów GPU dla 1~GiB.
+  \item Odczyt pliku mierzymy z pamięci podręcznej systemu (po rozgrzewce), nie
+    z zimnego dysku.
+  \item Cały plik musi zmieścić się w pamięci RAM (i w pamięci GPU w wersji CUDA).
+  \item Pliki testowe do pomiarów są syntetyczne; wyniki zależności od zawartości
+    dotyczą tylko trzech skrajnych przypadków.
+\end{itemize}
+
+\end{document}
